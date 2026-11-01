@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import TopBar from "@/components/TopBar";
 import DashHero from "./DashHero";
+import NewProjectWizard from "./NewProjectWizard";
 import { loadStudio } from "@/lib/data";
 
 function greeting(name: string | null | undefined) {
@@ -15,7 +16,7 @@ export default function Page() {
 }
 
 async function StudioDashboard() {
-  const { user, profile, studio, phases, stages, projects, needs } = await loadStudio();
+  const { user, profile, studio, phases, stages, projects, needs, docNeeds } = await loadStudio();
   const today = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Bahrain" }).format(new Date());
   const waiting = needs.filter((n) => n.waiting).length;
   const phaseName = (p: number) => phases[p]?.n ?? `Phase ${p}`;
@@ -24,8 +25,9 @@ async function StudioDashboard() {
     <div id="v-studio">
       <TopBar studio={studio} email={user?.email}>
         {profile?.role === "admin" && <Link href="/admin" className="linkb">Marketplace admin</Link>}
-        <Link href="/projects/new" className="btn sm">New project</Link>
+        <button type="button" className="btn sm" data-new>New project</button>
       </TopBar>
+      <NewProjectWizard phases={phases} needs={docNeeds} studioId={(profile as { studio_id?: string } | null)?.studio_id ?? null} />
 
       <DashHero
         cards={projects.map((p) => ({ id: p.id, slug: p.slug, name: p.name, place: p.place, phase: p.phase, is_sample: p.is_sample, site: p.site }))}
@@ -46,7 +48,7 @@ async function StudioDashboard() {
               ) : <p className="dmeta">Nothing waiting on you.</p>}
             </div>
             <div className="sb-card wide">
-              <div className="sb-h"><h3>All projects</h3><Link href="/projects/new" className="linkb">Add a project</Link></div>
+              <div className="sb-h"><h3>All projects</h3><button type="button" className="linkb" data-new>Add a project</button></div>
               {projects.length ? (
                 <div className="tblwrap">
                   <table className="ptable">

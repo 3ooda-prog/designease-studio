@@ -1,0 +1,197 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+
+type Phase = { n: string; d: string };
+type Need = { p: number; id: string; t: string; why: string; req?: number; layer?: string };
+type DocState = "have" | "later";
+
+const WSTEPS = ["Client and project", "Where it is now", "Documents", "3D readiness", "Review"];
+const TYPES = ["Villa", "Townhouse", "Apartment fit-out", "Commercial"];
+// file names are sorted into the document list the same way the prototype did
+const RULES: [string, RegExp][] = [["deed", /deed|title/i], ["survey", /survey|cadast/i], ["oid", /\bid\b|cpr|passport|\bcr\b/i], ["brief", /brief|mood/i], ["concept", /concept/i],
+  ["cad", /\.(dwg|dxf|ifc)$/i], ["struct", /struct/i], ["arch", /drawing|arch|plan|elevation/i], ["benayat", /benayat|application/i], ["permit", /permit/i],
+  ["contract", /contract|agreement/i], ["orders", /boq|order/i], ["inspect", /inspect/i], ["paid", /payment|receipt/i], ["snag", /snag/i], ["ccapp", /completion/i]];
+// URL name for a project: readable, with a short random tail so two "Riffa villa" projects never collide
+const makeSlug = (name: string) =>
+  `${name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project"}-${Math.random().toString(36).slice(2, 6)}`;
+const blank = { step: 0, client: "", contact: "", name: "", type: "Villa", area: "", block: "", phase: 0 };
+
+// The prototype's "New project" dialog, saving to Supabase. Opens from any button marked data-new.
+export default function NewProjectWizard({ phases, needs, studioId }: { phases: Phase[]; needs: Need[]; studioId: string | null }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [w, setW] = useState(blank);
+  const [docs, setDocs] = useState<Record<string, DocState>>({});
+  const [files, setFiles] = useState<Record<string, File>>({});
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState("");
+
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest("[data-new]")) return;
+      e.preventDefault(); setW(blank); setDocs({}); setFiles({}); setErr(""); setOpen(true);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("click", onClick); addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("click", onClick); removeEventListener("keydown", onKey); };
+  }, []);
+
+  const needed = needs.filter((n) => n.p < w.phase || (n.p === w.phase && n.p >= 5));
+  const state = (id: string) => docs[id] ?? "missing";
+  const has = (id: string) => state(id) === "have";
+  const plot = has("survey"), floors = has("arch") || has("cad"), cad = has("cad");
+  const layers: [string, string, boolean][] = [
+    ["Plot and boundary", plot ? (cad ? "Exact from CAD" : "Traced, then you confirm") : "Waiting for the survey certificate", plot],
+    ["Floors and rooms", floors ? (cad ? "Exact from CAD" : "Traced, then you confirm") : "Waiting for architectural drawings", floors],
+    ["Windows and doors", floors ? (cad ? "Exact from CAD" : "Read from the elevations") : "Drawn as solid walls until drawings arrive", floors],
+    ["Landscape", "You add it in the design editor", true]];
+  const mode = plot && floors ? "Full model" : plot ? "Land only" : "Not yet";
+  const set = (k: keyof typeof blank) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setW({ ...w, [k]: e.target.value });
+
+  function addPack(list: FileList | null) {
+    if (!list) return;
+    const d = { ...docs }, f = { ...files };
+    [...list].forEach((file) => { const hit = RULES.find(([, re]) => re.test(file.name)); if (hit && needed.some((n) => n.id === hit[0])) { d[hit[0]] = "have"; f[hit[0]] = file; } });
+    setDocs(d); setFiles(f);
+  }
+
+  async function create() {
+    if (!studioId) { setErr("Your account isn't linked to a studio yet."); return; }
+    setBusy(true); setErr("");
+    const supabase = createClient();
+    try {
+      let client_id: string | null = null;
+      if (w.client) {
+        const { data, error } = await supabase.from("clients").insert({ studio_id: studioId, name: w.client, contact: w.contact || null }).select("id").single();
+        if (error) throw error; client_id = data.id;
+      }
+      const slug = makeSlug(w.name);
+      const place = [w.area, w.block && `block ${w.block}`].filter(Boolean).join(", ") || null;
+      const { data: p, error: pe } = await supabase.from("projects").insert({
+        studio_id: studioId, slug, name: w.name, client_id, building_type: w.type, area: w.area || null, block: w.block || null, place,
+        land_class: "From the Benayat file", phase: w.phase, stage_now: 0, model_mode: mode, model_published: false,
+      }).select("id").single();
+      if (pe) throw pe;
+
+      const docRows = [];
+      for (const n of needed) {
+        const s = state(n.id), file = files[n.id];
+        let storage_path: string | null = null;
+        if (file) {
+          storage_path = `${p.id}/${n.id}/${file.name}`;
+          const { error } = await supabase.storage.from("documents").upload(storage_path, file, { upsert: true });
+          if (error) throw error;
+        }
+        docRows.push({ project_id: p.id, phase: n.p, need_key: n.id, title: n.t, ref: file ? file.name : s === "later" ? "Client to send" : n.why, status: s === "have" ? "have" : s === "later" ? "later" : "missing", src: file ? "upload" : null, storage_path });
+      }
+      if (docRows.length) { const { error } = await supabase.from("documents").insert(docRows); if (error) throw error; }
+
+      const missing = needed.filter((n) => n.req && state(n.id) !== "have");
+      if (missing.length) await supabase.from("needs").insert(missing.map((n) => ({ project_id: p.id, title: `Upload the ${n.t.toLowerCase()}`, detail: `${w.name}. ${n.why}`, waiting: false })));
+      const st = (ok: boolean, exact: boolean) => (ok ? (exact ? "confirmed" : "traced") : "missing");
+      await supabase.from("project_layers").insert([
+        { project_id: p.id, layer: "plot", status: st(plot, cad), source: plot ? "Survey certificate" : null },
+        { project_id: p.id, layer: "floors", status: st(floors, cad), source: floors ? (cad ? "CAD export" : "Floor plans") : null },
+        { project_id: p.id, layer: "openings", status: st(floors, cad), source: floors ? (cad ? "CAD export" : "Elevations") : null },
+        { project_id: p.id, layer: "rooms", status: st(floors, cad), source: floors ? "Floor plans" : null },
+        { project_id: p.id, layer: "zone", status: has("benayat") ? "confirmed" : "missing", source: has("benayat") ? "Benayat application" : null },
+        { project_id: p.id, layer: "levels", status: "missing" }, { project_id: p.id, layer: "landscape", status: "missing" },
+      ]);
+
+      setOpen(false); setBusy(false);
+      setToast(`Created ${w.name}. It opens at phase ${w.phase}, ${(phases[w.phase]?.n ?? "").toLowerCase()}.`);
+      setTimeout(() => setToast(""), 4200);
+      router.refresh();
+    } catch (e) {
+      setBusy(false);
+      setErr(`Couldn't create the project: ${(e as { message?: string })?.message ?? e}`);
+    }
+  }
+
+  function next() {
+    if (w.step === 0 && !w.name.trim()) { setErr("Add a project name to continue."); return; }
+    setErr("");
+    if (w.step < 4) setW({ ...w, step: w.step + 1 }); else create();
+  }
+
+  const list = needed, haveN = list.filter((n) => has(n.id)).length, miss = list.filter((n) => n.req && !has(n.id));
+  return (
+    <>
+      {toast && <div className="toast" role="status">{toast}</div>}
+      {open && (
+        <div className="wiz">
+          <div className="wscrim" onClick={() => setOpen(false)}></div>
+          <div className="wpanel" role="dialog" aria-modal="true" aria-labelledby="wizT">
+            <header className="whead"><h2 id="wizT">New project</h2><button type="button" className="linkb" onClick={() => setOpen(false)}>Cancel</button></header>
+            <ol className="wsteps">{WSTEPS.map((s, i) => <li key={s} className={i < w.step ? "done" : i === w.step ? "now" : ""}><span>{i + 1}</span>{s}</li>)}</ol>
+            <div className="wbody">
+              {w.step === 0 && <>
+                <h3>Who is the client, and what are we building?</h3>
+                <div className="fgrid">
+                  <label className="fld"><span>Client name</span><input value={w.client} onChange={set("client")} autoComplete="name" placeholder="e.g. Fatima Al Khalifa" autoFocus /></label>
+                  <label className="fld"><span>Phone or email</span><input value={w.contact} onChange={set("contact")} autoComplete="email" /></label>
+                  <label className="fld"><span>Project name</span><input value={w.name} onChange={set("name")} placeholder="e.g. Riffa townhouse" /></label>
+                  <label className="fld"><span>Building type</span><select value={w.type} onChange={set("type")}>{TYPES.map((t) => <option key={t}>{t}</option>)}</select></label>
+                  <label className="fld"><span>Area</span><input value={w.area} onChange={set("area")} placeholder="e.g. Riffa" /></label>
+                  <label className="fld"><span>Block</span><input value={w.block} onChange={set("block")} inputMode="numeric" placeholder="e.g. 909" /></label>
+                </div>
+              </>}
+              {w.step === 1 && <>
+                <h3>Where is the project today?</h3>
+                <p className="wlead">Pick the phase the client is in now. Earlier phases are recorded as done before they joined; we only ask for their documents.</p>
+                <ol className="phpick">{phases.map((p, i) => (
+                  <li key={i}><button type="button" className={`pp ${i < w.phase ? "before" : ""}`} aria-pressed={i === w.phase} onClick={() => setW({ ...w, phase: i })}>
+                    <span className="pnum">{i}</span><b>{p.n}</b><small>{i < w.phase ? "Done before joining" : i === w.phase ? "Joining here" : p.d}</small></button></li>
+                ))}</ol>
+                <div className="wnote">{w.phase === 0 ? "Starting from the beginning: every gate, revision round and payment runs through DesignEase."
+                  : w.phase >= 6 ? `Joining during ${phases[w.phase]?.n.toLowerCase()}. The client goes straight onto the Pro plan, which covers construction, inspections and handover. Design gates are recorded, not billed.`
+                  : `Joining at ${phases[w.phase]?.n.toLowerCase()}. Phases 0 to ${w.phase - 1} are recorded as complete. Revision quotas and gate payments start from here.`}</div>
+              </>}
+              {w.step === 2 && <>
+                <h3>Documents from earlier phases</h3>
+                <p className="wlead">Drop the whole pack at once and we sort it by file name, or add each one. Mark anything the client does not have as &quot;Later&quot;.</p>
+                <label className="drop"><input type="file" multiple accept=".pdf,.dwg,.dxf,.ifc,.jpg,.png" onChange={(e) => addPack(e.target.files)} /><b>Drop the document pack</b><span>PDF, DWG, DXF or IFC. Saved privately to this project.</span></label>
+                {list.length ? <ul className="need">{list.map((n) => (
+                  <li key={n.id}>
+                    <div className="nd-t"><b>{n.t}{n.req ? "" : <> <em>optional</em></>}</b><small>{n.why}</small>{files[n.id] && <small className="fname">{files[n.id].name}</small>}</div>
+                    <div className="seg mini" role="group" aria-label={n.t}>
+                      <button type="button" aria-pressed={state(n.id) === "have"} onClick={() => setDocs({ ...docs, [n.id]: "have" })}>Have it</button>
+                      <button type="button" aria-pressed={state(n.id) === "later"} onClick={() => setDocs({ ...docs, [n.id]: "later" })}>Later</button>
+                    </div>
+                  </li>
+                ))}</ul> : <div className="wnote">Nothing to collect yet. Documents are added phase by phase as the project moves.</div>}
+              </>}
+              {w.step === 3 && <>
+                <h3>What the 3D can show</h3>
+                <p className="wlead">The house is only drawn from documents. Anything we don&apos;t have stays plain rather than guessed.</p>
+                <ul className="ready">{layers.map(([n, s, ok]) => <li key={n}><span className={`rd ${ok ? "ok" : ""}`}></span><b>{n}</b><small>{s}</small></li>)}</ul>
+                <div className="wnote"><b>Starts as: {mode}.</b> {mode === "Full model" ? "You review the traced model over the drawings before the client sees it." : mode === "Land only" ? "The client sees the plot and boundary; the house appears when drawings arrive." : "The client sees the studio artwork until the survey arrives."}</div>
+              </>}
+              {w.step === 4 && <>
+                <h3>Review</h3>
+                <dl className="rev">
+                  <dt>Project</dt><dd>{w.name}, {w.type.toLowerCase()}{w.area ? `, ${w.area}` : ""}{w.block ? ` block ${w.block}` : ""}</dd>
+                  <dt>Client</dt><dd>{w.client || "Not added yet"}</dd>
+                  <dt>Joins at</dt><dd>Phase {w.phase}, {phases[w.phase]?.n.toLowerCase()}</dd>
+                  <dt>Client plan</dt><dd>{w.phase >= 6 ? "Pro, from today" : w.phase >= 5 ? "Designer plan, Pro offered at the construction gate" : "Designer plan"}</dd>
+                  <dt>Documents</dt><dd>{haveN} of {list.length} received</dd>
+                  <dt>3D</dt><dd>{mode}</dd>
+                </dl>
+                {miss.length > 0 && <div className="wnote warnb">Still needed: {miss.map((n) => n.t.toLowerCase()).join(", ")}. The project opens now and these show under &quot;Needs you&quot;.</div>}
+              </>}
+              {err && <p className="ferr" role="alert">{err}</p>}
+            </div>
+            <footer className="wfoot">
+              <button type="button" className="btn ghostb" hidden={w.step === 0} onClick={() => { setErr(""); setW({ ...w, step: w.step - 1 }); }}>Back</button>
+              <button type="button" className="btn" disabled={busy} onClick={next}>{busy ? "Creating…" : w.step === 4 ? "Create project" : "Continue"}</button>
+            </footer>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

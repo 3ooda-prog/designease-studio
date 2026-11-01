@@ -12,7 +12,7 @@ export async function loadStudio() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   const [{ data: profile }, { data: cfg }, { data: projects }, { data: needs }] = await Promise.all([
-    supabase.from("profiles").select("full_name, role, studios(name)").eq("id", user!.id).maybeSingle(),
+    supabase.from("profiles").select("full_name, role, studio_id, studios(name)").eq("id", user!.id).maybeSingle(),
     supabase.from("app_config").select("key, value"),
     supabase.from("projects").select("id, slug, code, name, place, land_class, phase, stage_now, is_sample, model_mode, plot_area, site, clients(name)").order("created_at"),
     supabase.from("needs").select("id, title, detail, waiting").eq("done", false).order("created_at"),
@@ -23,6 +23,7 @@ export async function loadStudio() {
     user, profile, studio,
     phases: (config.phases ?? []) as Phase[],
     stages: (config.stages ?? []) as { name: string }[],
+    docNeeds: (config.needs ?? []) as { p: number; id: string; t: string; why: string; req?: number; layer?: string }[],
     projects: (projects ?? []) as unknown as Project[],
     needs: (needs ?? []) as Need[],
   };
