@@ -1,8 +1,9 @@
-// Project view engine, ported from the DesignEase migration prototype (reference/migration-v1.html).
-// Markup comes from ProjectView.tsx, data from Supabase (D), and changes go back through hooks (H).
+// Project view engine, ported from the DesignEase migration prototype (reference/migration-v1.html)
+// with the realism upgrade. Markup comes from ProjectView.tsx, data from Supabase (D), and changes go back through hooks (H).
 // Regenerate with scripts/port-engine.ps1 rather than editing the ported block by hand.
-import * as THREE from 'three128';
+import * as THREE from 'three';
 import { buildScene, ENVS } from './scene.js';
+import { addEnvironment, makePost, LUX } from './realism.js';
 
 export function mountProject(D, H) {
 const AC = new AbortController(), signal = AC.signal; let alive = true; const OBS = [];
@@ -61,8 +62,8 @@ layoutFill();winOn('resize',layoutFill);
 /* ================= finishes ================= */
 const OUTDOOR=new Set(['terrace','balcony']),CIRC=new Set(['lobby','entry']),WET=new Set(['bath','wc','laundry','kitchen','kitchen2']);
 const VEIN=['None','Light','Medium','Heavy'];
-const TILES={};CAT.forEach(([id,name,mat,color,origin,finish,thick,size,tw,th,rate,kind,base,vein,veinCol,uses,anti,ps])=>{
-  TILES[id]={id,name,mat,color,origin,finish,thick,size:/\d/.test(size)?size+' cm':size,tw,th,area:+(tw*th).toFixed(4),rate,kind,base,vein,veinCol,uses,anti:!!anti,ps,
+const TILES={};CAT.forEach(([id,name,mat,color,origin,finish,thick,size,tw,th,rate,kind,base,vein,veinCol,uses,anti,ps,img])=>{
+  TILES[id]={id,name,mat,color,origin,finish,thick,size:/\d/.test(size)?size+' cm':size,tw,th,area:+(tw*th).toFixed(4),rate,kind,base,vein,veinCol,uses,anti:!!anti,ps,img:img&&D.images?D.images[img]||null:null,
     rough:{Polished:.18,Glossy:.15,Honed:.45,Matte:.7,Textured:.9}[finish]};});
 const COLORS={White:'#F2F0EB',Beige:'#D8C6A6',Grey:'#9A9A96',Black:'#262626',Brown:'#7A5338',Green:'#8CA289',Blue:'#22406A'};
 const FLT={color:null,mat:null,finish:null,vein:null,origin:null,thick:null,maxPrice:null,anti:false,sort:'price',adv:false,all:false};
@@ -109,7 +110,7 @@ const TEX={};
 function tileTex(key){
   if(TEX[key])return TEX[key];
   const T=TILES[key];const nx=Math.max(2,Math.ceil(1.2/T.tw)),ny=Math.max(2,Math.ceil(1.2/T.th));
-  const bw=nx*T.tw,bh=ny*T.th;let W=512,H=Math.round(512*bh/bw);if(H>1024){H=1024;W=Math.round(1024*bw/bh);}
+  const bw=nx*T.tw,bh=ny*T.th;const BASE=T.img?1024:512;let W=BASE,H=Math.round(BASE*bh/bw);if(H>BASE*2){H=BASE*2;W=Math.round(BASE*2*bw/bh);}
   const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');
   const r=rng(key.charCodeAt(0)*97+key.charCodeAt(1)*13+7);const pw=W/nx,ph=H/ny,ppm=W/bw;
   const grout=T.kind==='gloss'?'rgba(238,235,229,.95)':T.kind==='wood'?'rgba(70,45,25,.38)':T.kind==='zellige'?'rgba(236,232,224,.9)':'rgba(255,255,255,.8)';
@@ -119,8 +120,8 @@ function tileTex(key){
     for(let i=-1;i<=nx;i++){const ox=i*pw+off;
       x.save();x.beginPath();x.rect(ox,oy,pw,ph);x.clip();
       const v=T.kind==='micro'?0:(r()-.5)*(T.kind==='slat'?.12:T.kind==='fluted'?.03:T.kind==='zellige'?.3:T.kind==='wood'?.18:T.kind==='gloss'?.1:.06);
-      x.fillStyle=shade(T.base,v);x.fillRect(ox,oy,pw,ph);
-      if(T.kind==='marble'){const vl=T.vein||0,vc=T.veinCol||'105,98,92',amp=[0,.55,1,1.45][vl];
+      if(T.img){if(r()<.5&&T.kind!=='wood'){x.save();x.translate(ox+pw,oy);x.scale(-1,1);x.drawImage(T.img,0,0,pw,ph);x.restore();}else x.drawImage(T.img,ox,oy,pw,ph);}else{x.fillStyle=shade(T.base,v);x.fillRect(ox,oy,pw,ph);}
+      if(T.img){}else if(T.kind==='marble'){const vl=T.vein||0,vc=T.veinCol||'105,98,92',amp=[0,.55,1,1.45][vl];
         for(let k=0;k<3;k++){const g=x.createRadialGradient(ox+r()*pw,oy+r()*ph,0,ox+r()*pw,oy+r()*ph,pw*.7);g.addColorStop(0,`rgba(${vc},.10)`);g.addColorStop(1,`rgba(${vc},0)`);x.fillStyle=g;x.fillRect(ox,oy,pw,ph);}
         const nv=[0,2,4,6][vl];for(let k=0;k<nv;k++){x.beginPath();x.moveTo(ox-pw*.1,oy+r()*ph);x.bezierCurveTo(ox+pw*.3,oy+r()*ph,ox+pw*.6,oy+r()*ph,ox+pw*1.1,oy+r()*ph);
           x.strokeStyle=`rgba(${vc},${Math.min(.9,(.18+r()*.25)*amp)})`;x.lineWidth=.6+r()*(k===0?1+vl*.9:1.3);x.stroke();}
@@ -157,10 +158,10 @@ Object.keys(TILES).forEach(tileTex);
 function buildPlan(){
   const box=document.getElementById('stagebox'),canvas=document.getElementById('planCanvas'),labelsEl=document.getElementById('labels');
   let R;try{R=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});}catch(e){box.classList.add('no-gl');return null;}
-  R.setPixelRatio(Math.min(window.devicePixelRatio||1,2));R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;
-  R.outputEncoding=THREE.sRGBEncoding;R.toneMapping=THREE.ACESFilmicToneMapping;R.setClearColor(0,0);
+  R.setPixelRatio(Math.min(window.devicePixelRatio||1,2));R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFShadowMap;
+  R.outputColorSpace=THREE.SRGBColorSpace;R.toneMapping=THREE.ACESFilmicToneMapping;R.setClearColor(0,0);
   const maxAniso=R.capabilities.getMaxAnisotropy();
-  const S=new THREE.Scene();
+  const S=new THREE.Scene();const envRT=addEnvironment(R,S,.4);
   const cam=new THREE.OrthographicCamera(-10,10,7,-7,.1,200);
   const hemi=new THREE.HemisphereLight(0xFFFFFF,0xC9BBA6,.9);S.add(hemi);
   const sun=new THREE.DirectionalLight(0xFFF0DC,1.55);sun.position.set(-10,24,12);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
@@ -178,7 +179,7 @@ function buildPlan(){
   function B(x,y,w,d,h,mat,e=0,cast=true){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);o.position.set(WX(x+w/2),e+h/2,WZ(y+d/2));o.castShadow=cast;o.receiveShadow=true;tgt.add(o);return o;}
   function C(x,y,r,h,mat,e=0,seg=28){const o=new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,seg),mat);o.position.set(WX(x),e+h/2,WZ(y));o.castShadow=true;o.receiveShadow=true;tgt.add(o);return o;}
   function Sph(x,y,r,mat,e,sy=1){const o=new THREE.Mesh(new THREE.SphereGeometry(r,18,14),mat);o.position.set(WX(x),e,WZ(y));o.scale.set(1,sy,1);o.castShadow=true;tgt.add(o);return o;}
-  const texFrom=(cv,rx=1,ry=1)=>{const t=new THREE.CanvasTexture(cv);t.encoding=THREE.sRGBEncoding;t.anisotropy=maxAniso;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(rx,ry);return t;};
+  const texFrom=(cv,rx=1,ry=1)=>{const t=new THREE.CanvasTexture(cv);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=maxAniso;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(rx,ry);return t;};
 
   // the surveyed plot as context under every floor
   const plotPts=SITES[0].plot;
@@ -326,9 +327,9 @@ function buildPlan(){
   const pc=new THREE.PerspectiveCamera(70,1,.05,120);let room=null,ry=0,rp=-.06,ceil=null;
   const ceilMat=new THREE.MeshStandardMaterial({color:0xF7F4EF,roughness:.95,side:THREE.DoubleSide});
   const rLight=new THREE.PointLight(0xFFE2BF,0,10,2);S.add(rLight);
-  function fit(){const w=box.clientWidth,h=box.clientHeight;R.setSize(w,h,false);const a=w/h;pc.aspect=a;pc.updateProjectionMatrix();const hh=Math.max(9.2,12.9/a)*1.02;cam.left=-hh*a;cam.right=hh*a;cam.top=hh;cam.bottom=-hh;cam.updateProjectionMatrix();}
+  function fit(){const w=box.clientWidth,h=box.clientHeight;R.setSize(w,h,false);if(post)post.setSize(w,h);const a=w/h;pc.aspect=a;pc.updateProjectionMatrix();const hh=Math.max(9.2,12.9/a)*1.02;cam.left=-hh*a;cam.right=hh*a;cam.top=hh;cam.bottom=-hh;cam.updateProjectionMatrix();}
   function place(){const D=50;cam.position.set(Math.sin(yaw)*Math.cos(pitch)*D,Math.sin(pitch)*D,Math.cos(yaw)*Math.cos(pitch)*D);cam.lookAt(0,.4,.3);}
-  new ResizeObserver(fit).observe(box);fit();place();
+  let post=null;new ResizeObserver(fit).observe(box);fit();place();post=makePost(R,S,cam);fit();
   // ---- standing in a room: eye height 1.55 m, ceiling raised to 2.9 m, drag to look ----
   const bar=document.getElementById('roomBar'),fadeEl=document.getElementById('rfade');
   const ROOM_K=2.9/2.3;
@@ -369,7 +370,7 @@ function buildPlan(){
       if(fk){const T=tileTex(fk);if(mt.userData.key!==fk){mt.map=texFrom(T.canvas,1/T.bw,1/T.bh);mt.color.set(0xffffff);mt.roughness=TILES[fk].rough;mt.userData.key=fk;mt.needsUpdate=true;}}
       else if(mt.userData.key){mt.map=null;mt.color.set(0xD7D2C9);mt.roughness=.95;mt.userData.key=null;mt.needsUpdate=true;}
       if(z.clad){const wk=choices[z.id+':wall'];z.clad.forEach(o=>{o.visible=!!wk;if(wk&&o.material.userData.key!==wk){const T=tileTex(wk);o.material.map=texFrom(T.canvas,o.userData.len/T.bw,z.wall.vis/T.bh);o.material.roughness=TILES[wk].rough;o.material.userData.key=wk;o.material.needsUpdate=true;}});}
-      if(z.paint){const hx=choices[z.id+':paint'];z.paint.forEach(o=>{o.visible=!!hx;});if(hx&&z.paintMat.userData.hex!==hx){z.paintMat.color.set(hx).convertSRGBToLinear();z.paintMat.userData.hex=hx;}
+      if(z.paint){const hx=choices[z.id+':paint'];z.paint.forEach(o=>{o.visible=!!hx;});if(hx&&z.paintMat.userData.hex!==hx){z.paintMat.color.set(hx);z.paintMat.userData.hex=hx;}
         const ck=choices[z.id+':feat'],fs=featSide(z);SIDES.forEach(sd=>z.feat[sd].forEach(o=>{const on=!!ck&&sd===fs;o.visible=on;
           if(on&&o.material.userData.key!==ck){const T=tileTex(ck);o.material.map=texFrom(T.canvas,o.userData.len/T.bw,2.9/T.bh);o.material.color.set(0xffffff);o.material.roughness=TILES[ck].rough;o.material.userData.key=ck;o.material.needsUpdate=true;}}));}
       const L=labs[z.id];L.hidden=z.floor!==curFloor;L.classList.toggle('has',surfsOf(z).some(s=>choices[z.id+':'+s]));L.classList.toggle('on',z.id===sel.zone);
@@ -385,17 +386,17 @@ function buildPlan(){
   const v=new THREE.Vector3();
   function frame(){requestAnimationFrame(frame);if(!running)return;
     const t=LM[mode],k=reduce?1:.08;['hI','sI','exp','pool','pl'].forEach(n=>cur[n]+=(t[n]-cur[n])*k);
-    hemi.intensity=cur.hI;sun.intensity=cur.sI;hemi.color.lerp(tc.set(t.sky),k);hemi.groundColor.lerp(tc.set(t.gnd),k);sun.color.lerp(tc.set(t.sun),k);R.toneMappingExposure=cur.exp;
-    pools[curFloor].forEach(p=>p.material.opacity=p.userData.s*cur.pool*.9);Object.keys(lights).forEach(f=>lights[f].forEach(l=>l.intensity=f===curFloor?cur.pl:0));
+    hemi.intensity=cur.hI*LUX;sun.intensity=cur.sI*LUX;S.environmentIntensity=cur.hI*.45;hemi.color.lerp(tc.set(t.sky),k);hemi.groundColor.lerp(tc.set(t.gnd),k);sun.color.lerp(tc.set(t.sun),k);R.toneMappingExposure=cur.exp;
+    pools[curFloor].forEach(p=>p.material.opacity=p.userData.s*cur.pool*.9);Object.keys(lights).forEach(f=>lights[f].forEach(l=>l.intensity=f===curFloor?cur.pl*LUX:0));
     Object.values(ZONES).forEach(z=>{if(z.floor!==curFloor)return;const tg=room?0:z.id===sel.zone?.12:z.id===hover?.08:0;z.ov.material.opacity+=(tg-z.ov.material.opacity)*.25;z.ov.material.color.set(z.id===sel.zone?0xBF6C2D:0x10418C);});
-    rLight.intensity=room?.55+cur.pl*.9:0;
-    R.render(S,room?pc:cam);if(room)return;
+    rLight.intensity=room?(.55+cur.pl*.9)*LUX:0;
+    if(post)post.render(room?pc:cam);else R.render(S,room?pc:cam);if(room)return;
     const w=box.clientWidth,h=box.clientHeight;
     Object.values(ZONES).forEach(z=>{if(z.floor!==curFloor)return;const[x0,x1,y0,y1]=z.r;v.set(WX((x0+x1)/2),.9,WZ((y0+y1)/2)).project(cam);const d=labs[z.id];d.hidden=!(z.id===sel.zone||z.id===hover);if(d.hidden)return;d.style.left=((v.x+1)/2*w)+'px';d.style.top=((1-v.y)/2*h)+'px';});
   }
   requestAnimationFrame(frame);
   document.getElementById('planLight').addEventListener('click',e=>{const b=e.target.closest('button[data-m]');if(!b)return;mode=b.dataset.m;box.classList.toggle('eve',mode==='eve');document.querySelectorAll('#planLight button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));});
-  return {apply,enterRoom,exitRoom,inRoom:()=>room,setHover:id=>{hover=id;},dispose:()=>{try{R.dispose();R.forceContextLoss();}catch(e){}}};
+  return {apply,enterRoom,exitRoom,inRoom:()=>room,setHover:id=>{hover=id;},dispose:()=>{try{if(post)post.dispose();envRT.dispose();R.dispose();R.forceContextLoss();}catch(e){}}};
 }
 const plan=true?buildPlan():null;
 if(!true)document.getElementById('stagebox').classList.add('no-gl');

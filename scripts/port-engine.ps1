@@ -15,13 +15,22 @@ New-Item -ItemType Directory -Force (Join-Path $root 'src\engine') | Out-Null
 $scene = Lines 1142 1380
 $scene = Swap $scene 'new ResizeObserver(resize).observe(hero);' 'const ro=new ResizeObserver(resize);ro.observe(hero);'
 $scene = Swap $scene 'let running=true;new IntersectionObserver(es=>{running=es[0].isIntersecting;if(running)last=performance.now();}).observe(hero);' 'let running=true;const io=new IntersectionObserver(es=>{running=es[0].isIntersecting;if(running)last=performance.now();});io.observe(hero);'
-$scene = Swap $scene 'destroy:()=>{alive=false;' 'destroy:()=>{alive=false;ro.disconnect();io.disconnect();'
+$scene = Swap $scene 'destroy:()=>{alive=false;' 'destroy:()=>{alive=false;ro.disconnect();io.disconnect();envRT.dispose();'
 $scene = Swap $scene 'function buildScene(hero,canvas,SITE,opts={}){' 'export function buildScene(hero,canvas,SITE,opts={}){
   const reduce=matchMedia(''(prefers-reduced-motion: reduce)'').matches;'
+# realism upgrade: current three.js colour management and light units, reflections
+$scene = Swap $scene 'renderer.shadowMap.type=THREE.PCFSoftShadowMap;' 'renderer.shadowMap.type=THREE.PCFShadowMap;'
+$scene = Swap $scene 'renderer.outputEncoding=THREE.sRGBEncoding;' 'renderer.outputColorSpace=THREE.SRGBColorSpace;'
+$scene = Swap $scene 'const camera=new THREE.PerspectiveCamera(30,1,0.5,500);' 'const camera=new THREE.PerspectiveCamera(30,1,0.5,500);const envRT=addEnvironment(renderer,scene,.35);'
+$scene = Swap $scene 'sun.intensity=cur.sunI;' 'sun.intensity=cur.sunI*LUX;'
+$scene = Swap $scene 'hemi.intensity=cur.hI;' 'hemi.intensity=cur.hI*LUX;scene.environmentIntensity=cur.hI*.45;'
+$scene = Swap $scene 'lamps.forEach(l=>l.intensity=cur.lamp*1.6);' 'lamps.forEach(l=>l.intensity=cur.lamp*1.6*LUX);'
 $sceneOut = @"
-// 3D build-stage scene, ported unchanged from the DesignEase migration prototype (reference/migration-v1.html).
-// Regenerate with scripts/port-engine.ps1. A site is described only by data; nothing is guessed.
-import * as THREE from 'three128';
+// 3D build-stage scene, ported from the DesignEase migration prototype (reference/migration-v1.html)
+// with the realism upgrade (current three.js, reflections). Regenerate with scripts/port-engine.ps1.
+// A site is described only by data; nothing is guessed.
+import * as THREE from 'three';
+import { addEnvironment, LUX } from './realism.js';
 
 export const ENVS = ['dawn', 'noon', 'dusk', 'night'];
 
@@ -38,14 +47,29 @@ $p = Swap $p 'if(window.THREE){window.__scene=buildScene(' 'if(THREE){__sc.v=bui
 $p = Swap $p '}else{document.getElementById(''hero'').classList.add(''no-gl'');}' '}'
 $p = $p.Replace('window.__scene', '__sc.v')
 $p = $p.Replace('window.THREE', 'true')
-$p = Swap $p 'uses,anti])=>{' 'uses,anti,ps])=>{'
-$p = Swap $p 'uses,anti:!!anti,' 'uses,anti:!!anti,ps,'
+$p = Swap $p 'uses,anti])=>{' 'uses,anti,ps,img])=>{'
+$p = Swap $p 'uses,anti:!!anti,' 'uses,anti:!!anti,ps,img:img&&D.images?D.images[img]||null:null,'
 $p = Swap $p "const PAINTS=[['Warm white','#F2EDE4'],['Sand dune','#D9C7A7'],['Clay','#B9826A'],['Sage','#A3B19B'],['Stone grey','#B5B2AC'],['Night blue','#2E3A4F'],['Terracotta','#B5654A'],['Olive','#6E6B4A']];" 'const PAINTS=D.paints;'
 $p = Swap $p "const choices={};let waste=.10,curFloor='G';" 'const choices=new Proxy(Object.assign({},D.choices),{set(t,k,v){t[k]=v;H.saveChoice(k,v);return true;},deleteProperty(t,k){delete t[k];H.saveChoice(k,null);return true;}});let waste=D.waste,curFloor=Object.keys(PLAN)[0];'
 $p = Swap $p "const sel={zone:'G-living',surf:'floor'};" "const sel={zone:ZONES['G-living']?'G-living':Object.keys(ZONES)[0],surf:'floor'};"
 $p = Swap $p 'const CX=14.7,CZ=14.25,' 'const CX=D.planCenter[0],CZ=D.planCenter[1],'
 $p = Swap $p 'const plotPts=[[2.82,23.30],[28.71,23.30],[30.84,0.09],[0.14,7.39],[1.52,13.79],[2.64,21.19]];' 'const plotPts=SITES[0].plot;'
-$p = Swap $p 'return {apply,enterRoom,exitRoom,inRoom:()=>room,setHover:id=>{hover=id;}};' 'return {apply,enterRoom,exitRoom,inRoom:()=>room,setHover:id=>{hover=id;},dispose:()=>{try{R.dispose();R.forceContextLoss();}catch(e){}}};'
+$p = Swap $p 'return {apply,enterRoom,exitRoom,inRoom:()=>room,setHover:id=>{hover=id;}};' 'return {apply,enterRoom,exitRoom,inRoom:()=>room,setHover:id=>{hover=id;},dispose:()=>{try{if(post)post.dispose();envRT.dispose();R.dispose();R.forceContextLoss();}catch(e){}}};'
+# realism upgrade for the finishes plan: colour management, light units, reflections, ambient occlusion, photo tiles
+$p = Swap $p 'R.shadowMap.type=THREE.PCFSoftShadowMap;' 'R.shadowMap.type=THREE.PCFShadowMap;'
+$p = Swap $p 'R.outputEncoding=THREE.sRGBEncoding;' 'R.outputColorSpace=THREE.SRGBColorSpace;'
+$p = Swap $p 'const S=new THREE.Scene();' 'const S=new THREE.Scene();const envRT=addEnvironment(R,S,.4);'
+$p = Swap $p 't.encoding=THREE.sRGBEncoding;' 't.colorSpace=THREE.SRGBColorSpace;'
+$p = Swap $p 'z.paintMat.color.set(hx).convertSRGBToLinear();' 'z.paintMat.color.set(hx);'
+$p = Swap $p 'hemi.intensity=cur.hI;sun.intensity=cur.sI;' 'hemi.intensity=cur.hI*LUX;sun.intensity=cur.sI*LUX;S.environmentIntensity=cur.hI*.45;'
+$p = Swap $p 'l.intensity=f===curFloor?cur.pl:0' 'l.intensity=f===curFloor?cur.pl*LUX:0'
+$p = Swap $p 'rLight.intensity=room?.55+cur.pl*.9:0;' 'rLight.intensity=room?(.55+cur.pl*.9)*LUX:0;'
+$p = Swap $p 'function fit(){const w=box.clientWidth,h=box.clientHeight;R.setSize(w,h,false);' 'function fit(){const w=box.clientWidth,h=box.clientHeight;R.setSize(w,h,false);if(post)post.setSize(w,h);'
+$p = Swap $p 'new ResizeObserver(fit).observe(box);fit();place();' 'let post=null;new ResizeObserver(fit).observe(box);fit();place();post=makePost(R,S,cam);fit();'
+$p = Swap $p 'R.render(S,room?pc:cam);if(room)return;' 'if(post)post.render(room?pc:cam);else R.render(S,room?pc:cam);if(room)return;'
+$p = Swap $p 'let W=512,H=Math.round(512*bh/bw);if(H>1024){H=1024;W=Math.round(1024*bw/bh);}' 'const BASE=T.img?1024:512;let W=BASE,H=Math.round(BASE*bh/bw);if(H>BASE*2){H=BASE*2;W=Math.round(BASE*2*bw/bh);}'
+$p = Swap $p 'x.fillStyle=shade(T.base,v);x.fillRect(ox,oy,pw,ph);' 'if(T.img){if(r()<.5&&T.kind!==''wood''){x.save();x.translate(ox+pw,oy);x.scale(-1,1);x.drawImage(T.img,0,0,pw,ph);x.restore();}else x.drawImage(T.img,ox,oy,pw,ph);}else{x.fillStyle=shade(T.base,v);x.fillRect(ox,oy,pw,ph);}'
+$p = Swap $p 'if(T.kind===''marble''){const vl=' 'if(T.img){}else if(T.kind===''marble''){const vl='
 $p = Swap $p '<span class="pr">BD ${T.rate} per m²</span>' '<span class="pr">${T.ps===''tbc''?''Price TBC'':''BD ''+T.rate+'' per m²''}</span>'
 $p = Swap $p 'across 3 floors' 'across ${Object.keys(PLAN).length} floor${Object.keys(PLAN).length>1?''s'':''''}'
 $p = Swap $p 'waste=+b.dataset.w;' 'waste=+b.dataset.w;H.saveWaste(waste);'
@@ -57,11 +81,12 @@ $p = $p.Replace('document.addEventListener(', 'docOn(')
 # the prototype indents nothing; keep its lines as they are inside the mount function
 
 $projectOut = @"
-// Project view engine, ported from the DesignEase migration prototype (reference/migration-v1.html).
-// Markup comes from ProjectView.tsx, data from Supabase (D), and changes go back through hooks (H).
+// Project view engine, ported from the DesignEase migration prototype (reference/migration-v1.html)
+// with the realism upgrade. Markup comes from ProjectView.tsx, data from Supabase (D), and changes go back through hooks (H).
 // Regenerate with scripts/port-engine.ps1 rather than editing the ported block by hand.
-import * as THREE from 'three128';
+import * as THREE from 'three';
 import { buildScene, ENVS } from './scene.js';
+import { addEnvironment, makePost, LUX } from './realism.js';
 
 export function mountProject(D, H) {
 const AC = new AbortController(), signal = AC.signal; let alive = true; const OBS = [];

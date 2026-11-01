@@ -1,6 +1,8 @@
-// 3D build-stage scene, ported unchanged from the DesignEase migration prototype (reference/migration-v1.html).
-// Regenerate with scripts/port-engine.ps1. A site is described only by data; nothing is guessed.
-import * as THREE from 'three128';
+// 3D build-stage scene, ported from the DesignEase migration prototype (reference/migration-v1.html)
+// with the realism upgrade (current three.js, reflections). Regenerate with scripts/port-engine.ps1.
+// A site is described only by data; nothing is guessed.
+import * as THREE from 'three';
+import { addEnvironment, LUX } from './realism.js';
 
 export const ENVS = ['dawn', 'noon', 'dusk', 'night'];
 
@@ -10,12 +12,12 @@ export function buildScene(hero,canvas,SITE,opts={}){
   let renderer;
   try{renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});}catch(err){hero.classList.add('no-gl');return null;}
   renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
-  renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
-  renderer.outputEncoding=THREE.sRGBEncoding;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1;
+  renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;
+  renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1;
   renderer.setClearColor(0x000000,0);
   const scene=new THREE.Scene();
   scene.fog=new THREE.Fog(0xECE3D3,80,220);
-  const camera=new THREE.PerspectiveCamera(30,1,0.5,500);
+  const camera=new THREE.PerspectiveCamera(30,1,0.5,500);const envRT=addEnvironment(renderer,scene,.35);
 
   const hemi=new THREE.HemisphereLight(0xCFE3F7,0xB59A78,0.7);scene.add(hemi);
   const sun=new THREE.DirectionalLight(0xFFF4E0,3);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
@@ -234,13 +236,13 @@ export function buildScene(hero,canvas,SITE,opts={}){
     cur.sun.lerp(tSun.set(...e.sun),ke);cur.sunC.lerp(tc.set(e.sunC),ke);cur.sunI+=(e.sunI-cur.sunI)*ke;
     cur.sky.lerp(tc.set(e.sky),ke);cur.gnd.lerp(tc.set(e.gnd),ke);cur.hI+=(e.hI-cur.hI)*ke;cur.fog.lerp(tc.set(e.fog),ke);
     cur.glow+=(e.glow-cur.glow)*ke;cur.lamp+=(e.lamp-cur.lamp)*ke;cur.exp+=(e.exp-cur.exp)*ke;
-    sun.position.copy(cur.sun);sun.color.copy(cur.sunC);sun.intensity=cur.sunI;
-    hemi.color.copy(cur.sky);hemi.groundColor.copy(cur.gnd);hemi.intensity=cur.hI;scene.fog.color.copy(cur.fog);
-    mat.glass.emissiveIntensity=(stage>=5||stage===1)?cur.glow:0;mat.lamp.emissiveIntensity=cur.lamp*1.5;lamps.forEach(l=>l.intensity=cur.lamp*1.6);
+    sun.position.copy(cur.sun);sun.color.copy(cur.sunC);sun.intensity=cur.sunI*LUX;
+    hemi.color.copy(cur.sky);hemi.groundColor.copy(cur.gnd);hemi.intensity=cur.hI*LUX;scene.environmentIntensity=cur.hI*.45;scene.fog.color.copy(cur.fog);
+    mat.glass.emissiveIntensity=(stage>=5||stage===1)?cur.glow:0;mat.lamp.emissiveIntensity=cur.lamp*1.5;lamps.forEach(l=>l.intensity=cur.lamp*1.6*LUX);
     renderer.toneMappingExposure=cur.exp;
     jib.rotation.y=.35+Math.sin(clock*.12)*.55;
     renderer.render(scene,camera);
   }
   requestAnimationFrame(frame);
-  return {stage:s=>applyStage(s,false),env:e=>{envT=ENV[e];},destroy:()=>{alive=false;ro.disconnect();io.disconnect();try{renderer.dispose();renderer.forceContextLoss();}catch(e){}}};
+  return {stage:s=>applyStage(s,false),env:e=>{envT=ENV[e];},destroy:()=>{alive=false;ro.disconnect();io.disconnect();envRT.dispose();try{renderer.dispose();renderer.forceContextLoss();}catch(e){}}};
 }

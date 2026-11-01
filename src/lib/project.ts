@@ -10,16 +10,16 @@ type Room = { r: [number, number, number, number] };
 type Product = {
   id: string; serial_id: string; name: string; category: string; material_type: string | null; colour_family: string | null; country_of_origin: string | null;
   origin: string | null; finish: string[]; thickness_mm: number[]; size_options: string[]; price: number | null; price_status: string; uses: string[];
-  anti_slip: boolean; render: { kind?: string; base?: string; vein?: number; veinCol?: string; tw?: number; th?: number; hex?: string };
+  anti_slip: boolean; images: string[] | null; render: { kind?: string; base?: string; vein?: number; veinCol?: string; tw?: number; th?: number; hex?: string };
 };
 
-// The prototype's catalogue row: [id,name,mat,color,origin,finish,thick,size,tw,th,rate,kind,base,vein,veinCol,uses,anti,priceStatus]
+// The prototype's catalogue row: [id,name,mat,color,origin,finish,thick,size,tw,th,rate,kind,base,vein,veinCol,uses,anti,priceStatus,surfacePhoto]
 function catRow(p: Product) {
   const r = p.render ?? {};
   const fin = p.finish?.[0] === "Matt" ? "Matte" : p.finish?.[0];
   return [p.serial_id, p.name, p.material_type ?? "Tile", p.colour_family ?? "Grey", p.country_of_origin ?? p.origin ?? "Origin to confirm",
     FINISHES.includes(fin ?? "") ? fin : "Matte", p.thickness_mm?.[0] ?? 10, p.size_options?.[0] ?? "Size to confirm", r.tw ?? 0.6, r.th ?? 0.6,
-    p.price ?? 0, r.kind ?? "plain", r.base ?? "#BDB8B0", r.vein ?? 0, r.veinCol ?? "", p.uses ?? [], p.anti_slip ? 1 : 0, p.price_status];
+    p.price ?? 0, r.kind ?? "plain", r.base ?? "#BDB8B0", r.vein ?? 0, r.veinCol ?? "", p.uses ?? [], p.anti_slip ? 1 : 0, p.price_status, p.images?.[0] ?? null];
 }
 
 export async function loadSheets(slug: string) {
@@ -40,7 +40,7 @@ export async function loadProject(slug: string) {
   const [{ data: cfg }, { data: docs }, { data: products }, { data: sels }, { data: miles }, { data: profile }] = await Promise.all([
     supabase.from("app_config").select("key, value").in("key", ["stages", "phases"]),
     supabase.from("documents").select("phase, title, ref, src, meta, facts, has_sheets, action, status, need_key").eq("project_id", project.id).order("created_at"),
-    supabase.from("products").select("id, serial_id, name, category, material_type, colour_family, country_of_origin, origin, finish, thickness_mm, size_options, price, price_status, uses, anti_slip, render").eq("is_published", true).order("serial_id"),
+    supabase.from("products").select("id, serial_id, name, category, material_type, colour_family, country_of_origin, origin, finish, thickness_mm, size_options, price, price_status, uses, anti_slip, images, render").eq("is_published", true).order("serial_id"),
     supabase.from("selections").select("zone_id, surface, value").eq("project_id", project.id),
     supabase.from("milestones").select("stage, name, amount_bhd, status, note").eq("project_id", project.id).order("stage"),
     supabase.from("profiles").select("full_name, role, studios(name)").eq("id", user!.id).maybeSingle(),

@@ -49,8 +49,10 @@ export default function ProjectView({ projectId, engine, markup, productIds }: P
     };
 
     let mounted: { destroy(): void } | null = null, cancelled = false;
-    import("@/engine/project.js").then(({ mountProject }) => {
-      if (!cancelled && host.current) mounted = mountProject(engine, hooks);
+    // catalogue surface photos become the tile faces in the plan, so they load before it builds
+    const photos = ((engine.cat as unknown[][]) ?? []).map((row) => row[18] as string | null).filter((u): u is string => !!u);
+    Promise.all([import("@/engine/project.js"), import("@/engine/realism.js").then((m) => m.preloadImages(photos))]).then(([{ mountProject }, images]) => {
+      if (!cancelled && host.current) mounted = mountProject({ ...engine, images }, hooks);
     });
     return () => { cancelled = true; mounted?.destroy(); timers.forEach(clearTimeout); };
   }, [engine, projectId, productIds]);
