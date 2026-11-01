@@ -1,0 +1,28 @@
+import { createClient } from "@/lib/supabase/server";
+
+export type Phase = { n: string; d: string };
+export type Project = {
+  id: string; slug: string; code: string | null; name: string; place: string | null; land_class: string | null;
+  phase: number; stage_now: number; is_sample: boolean; model_mode: string; plot_area: number | null;
+  clients: { name: string } | null;
+};
+export type Need = { id: string; title: string; detail: string | null; waiting: boolean };
+
+export async function loadStudio() {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  const [{ data: profile }, { data: cfg }, { data: projects }, { data: needs }] = await Promise.all([
+    supabase.from("profiles").select("full_name, role, studios(name)").eq("id", user!.id).maybeSingle(),
+    supabase.from("app_config").select("key, value"),
+    supabase.from("projects").select("id, slug, code, name, place, land_class, phase, stage_now, is_sample, model_mode, plot_area, clients(name)").order("created_at"),
+    supabase.from("needs").select("id, title, detail, waiting").eq("done", false).order("created_at"),
+  ]);
+  const config = Object.fromEntries((cfg ?? []).map((r) => [r.key, r.value]));
+  const studio = (profile?.studios as unknown as { name: string } | null)?.name ?? "DesignEase";
+  return {
+    user, profile, studio,
+    phases: (config.phases ?? []) as Phase[],
+    projects: (projects ?? []) as unknown as Project[],
+    needs: (needs ?? []) as Need[],
+  };
+}

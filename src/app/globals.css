@@ -1,0 +1,64 @@
+/* Theme tokens. prototype.css carries the light values from the migration file;
+   these add the tokens it was missing and the night palette. */
+:root {
+  color-scheme: light;
+  --on-ink: #FFFFFF;
+  --surface-2: #FBF9F6;
+  --leather-ink: #8A4A1B;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #151412;
+  --surface: #1E1C19;
+  --surface-2: #1A1916;
+  --sunk: #26231F;
+  --line: #34302B;
+  --line-2: #45403A;
+  --ink: #EEEAE4;
+  --ink-2: #B8B1A8;
+  --ink-3: #8C857C;
+  --on-ink: #151412;
+  --leather: #D98A4E;
+  --leather-soft: #3A2A1D;
+  --leather-ink: #E6A877;
+  --blueprint: #4A7BD0;
+  --blueprint-soft: #1C2638;
+  --mist: #3A4352;
+  --ok: #8DBA74; --ok-soft: #1F2A1A;
+  --wait: #E0A452; --wait-soft: #2E2414;
+}
+
+.on-dark { display: none !important; }
+:root[data-theme="dark"] .on-dark { display: block !important; }
+:root[data-theme="dark"] .on-light { display: none !important; }
+
+/* theme toggle in the top bar */
+.theme-t { display: inline-flex; border: 1px solid var(--line-2); border-radius: 999px; padding: 2px; background: var(--surface); }
+.theme-t button { all: unset; cursor: pointer; font-size: 12.5px; padding: 4px 10px; border-radius: 999px; color: var(--ink-2); }
+.theme-t button[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
+.theme-t button:focus-visible { outline: 2px solid var(--blueprint); outline-offset: 2px; }
+
+a.btn, a.linkb { text-decoration: none; display: inline-block; }
+
+/* account menu */
+.acct { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-2); }
+
+/* sign-in */
+.auth { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: var(--bg); }
+.auth-card { width: 100%; max-width: 400px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 32px 28px; }
+.auth-card .logo { display: block; height: 30px; width: auto; margin-bottom: 24px; color: var(--ink); }
+.auth-card h1 { font-size: 28px; margin-bottom: 6px; }
+.auth-card > p { color: var(--ink-2); font-size: 14px; margin-bottom: 22px; }
+.oauth { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; cursor: pointer;
+  border: 1px solid var(--line-2); border-radius: var(--r); padding: 10px 14px; font-size: 14px; font-weight: 500; background: var(--surface); color: var(--ink); }
+.oauth:hover { background: var(--sunk); }
+.oauth:focus-visible { outline: 2px solid var(--blueprint); outline-offset: 2px; }
+.or { display: flex; align-items: center; gap: 10px; color: var(--ink-3); font-size: 12px; margin: 18px 0; }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.auth-form { display: flex; flex-direction: column; gap: 12px; }
+.auth-form .btn { width: 100%; }
+.auth-msg { font-size: 13px; margin-top: 12px; padding: 9px 12px; border-radius: var(--r); background: var(--ok-soft); color: var(--ok); }
+.auth-msg.err { background: var(--wait-soft); color: var(--wait); }
+.auth-switch { margin-top: 16px; font-size: 13px; color: var(--ink-2); }
+.auth .theme-t { position: fixed; top: 16px; right: 16px; }

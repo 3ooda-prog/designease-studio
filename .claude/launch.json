@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web",
+      "runtimeExecutable": "C:\\Program Files\\nodejs\\node.exe",
+      "runtimeArgs": ["node_modules/next/dist/bin/next", "dev"],
+      "port": 3000
+    },
+    {
+      "name": "reference",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\Users\\Alida\\AppData\\Local\\Temp\\claude\\C--Users-Alida-Designease-io-Studio\\b67c6e78-d09c-4d06-912e-e29807f90baf\\scratchpad\\serve.ps1", "-Root", "C:\\Users\\Alida\\Designease.io Studio\\reference", "-Port", "5178"],
+      "port": 5178
+    }
+  ]
+}
