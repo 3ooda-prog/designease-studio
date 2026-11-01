@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import ThemeToggle from "@/components/ThemeToggle";
@@ -17,11 +17,22 @@ function GoogleMark() {
 }
 
 function LoginForm() {
-  const next = useSearchParams().get("next") || "/";
+  const params = useSearchParams();
+  const next = params.get("next") || "/";
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ text: string; err?: boolean } | null>(null);
+  const [googleOn, setGoogleOn] = useState<boolean | null>(null);
+  const [msg, setMsg] = useState<{ text: string; err?: boolean } | null>(
+    params.get("error") ? { text: "That sign-in link didn't work or has expired. Try again.", err: true } : null);
   const supabase = createClient();
+
+  // Ask Supabase which providers are switched on, so the Google button never leads to a raw error page.
+  useEffect(() => {
+    fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/settings`, { headers: { apikey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY! } })
+      .then((r) => r.json())
+      .then((s) => setGoogleOn(!!s?.external?.google))
+      .catch(() => setGoogleOn(true));
+  }, []);
   const redirectTo = () => `${location.origin}/auth/callback?next=${encodeURIComponent(next)}`;
 
   async function google() {
@@ -47,7 +58,8 @@ function LoginForm() {
         <img className="logo on-dark" src="/brand/horizontal-white.svg" alt="DesignEase" />
         <h1>Sign in</h1>
         <p>Your projects, finishes and documents in one place.</p>
-        <button type="button" className="oauth" onClick={google} disabled={busy}><GoogleMark />Continue with Google</button>
+        <button type="button" className="oauth" onClick={google} disabled={busy || googleOn === false}><GoogleMark />Continue with Google</button>
+        {googleOn === false && <p className="auth-note">Google sign-in isn&apos;t switched on yet. Use the email link for now.</p>}
         <div className="or">or</div>
         <form className="auth-form" onSubmit={emailLink}>
           <label className="fld"><span>Email</span>
