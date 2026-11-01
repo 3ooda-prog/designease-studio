@@ -50,8 +50,15 @@ export default function ProjectView({ projectId, engine, markup, productIds }: P
 
     let mounted: { destroy(): void } | null = null, cancelled = false;
     // catalogue surface photos become the tile faces in the plan, so they load before it builds
-    const photos = ((engine.cat as unknown[][]) ?? []).map((row) => row[18] as string | null).filter((u): u is string => !!u);
-    Promise.all([import("@/engine/project.js"), import("@/engine/realism.js").then((m) => m.preloadImages(photos))]).then(([{ mountProject }, images]) => {
+    // a "url#HEX" face is another colour's photo, recoloured here to that colour
+    const keys = ((engine.cat as unknown[][]) ?? []).flatMap((row) => [row[18], row[19]] as (string | null)[]).filter((u): u is string => !!u);
+    const photos = [...new Set(keys.map((k) => k.split("#")[0]))];
+    Promise.all([import("@/engine/project.js"), import("@/engine/realism.js").then((m) => m.preloadImages(photos) as Promise<Record<string, HTMLImageElement>>), import("@/lib/variants")]).then(([{ mountProject }, loaded, { tintImage }]) => {
+      const images: Record<string, CanvasImageSource> = { ...loaded };
+      keys.filter((k) => k.includes("#")).forEach((k) => {
+        const [url, hex] = k.split("#"), img = loaded[url];
+        if (img) { try { images[k] = tintImage(img, `#${hex}`); } catch { images[k] = img; } }
+      });
       if (!cancelled && host.current) mounted = mountProject({ ...engine, images }, hooks);
     });
     return () => { cancelled = true; mounted?.destroy(); timers.forEach(clearTimeout); };

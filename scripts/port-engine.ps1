@@ -47,8 +47,8 @@ $p = Swap $p 'if(window.THREE){window.__scene=buildScene(' 'if(THREE){__sc.v=bui
 $p = Swap $p '}else{document.getElementById(''hero'').classList.add(''no-gl'');}' '}'
 $p = $p.Replace('window.__scene', '__sc.v')
 $p = $p.Replace('window.THREE', 'true')
-$p = Swap $p 'uses,anti])=>{' 'uses,anti,ps,img])=>{'
-$p = Swap $p 'uses,anti:!!anti,' 'uses,anti:!!anti,ps,img:img&&D.images?D.images[img]||null:null,'
+$p = Swap $p 'uses,anti])=>{' 'uses,anti,ps,img,sample,sampleTiles])=>{'
+$p = Swap $p 'uses,anti:!!anti,' 'uses,anti:!!anti,ps,img:img&&D.images?D.images[img]||null:null,sampleImg:sample&&sampleTiles&&D.images?D.images[sample]||null:null,sampleTiles:sampleTiles||null,'
 $p = Swap $p "const PAINTS=[['Warm white','#F2EDE4'],['Sand dune','#D9C7A7'],['Clay','#B9826A'],['Sage','#A3B19B'],['Stone grey','#B5B2AC'],['Night blue','#2E3A4F'],['Terracotta','#B5654A'],['Olive','#6E6B4A']];" 'const PAINTS=D.paints;'
 $p = Swap $p "const choices={};let waste=.10,curFloor='G';" 'const choices=new Proxy(Object.assign({},D.choices),{set(t,k,v){t[k]=v;H.saveChoice(k,v);return true;},deleteProperty(t,k){delete t[k];H.saveChoice(k,null);return true;}});let waste=D.waste,curFloor=Object.keys(PLAN)[0];'
 $p = Swap $p "const sel={zone:'G-living',surf:'floor'};" "const sel={zone:ZONES['G-living']?'G-living':Object.keys(ZONES)[0],surf:'floor'};"
@@ -67,7 +67,9 @@ $p = Swap $p 'rLight.intensity=room?.55+cur.pl*.9:0;' 'rLight.intensity=room?(.5
 $p = Swap $p 'function fit(){const w=box.clientWidth,h=box.clientHeight;R.setSize(w,h,false);' 'function fit(){const w=box.clientWidth,h=box.clientHeight;R.setSize(w,h,false);if(post)post.setSize(w,h);'
 $p = Swap $p 'new ResizeObserver(fit).observe(box);fit();place();' 'let post=null;new ResizeObserver(fit).observe(box);fit();place();post=makePost(R,S,cam);fit();'
 $p = Swap $p 'R.render(S,room?pc:cam);if(room)return;' 'if(post)post.render(room?pc:cam);else R.render(S,room?pc:cam);if(room)return;'
-$p = Swap $p 'let W=512,H=Math.round(512*bh/bw);if(H>1024){H=1024;W=Math.round(1024*bw/bh);}' 'const BASE=T.img?1024:512;let W=BASE,H=Math.round(BASE*bh/bw);if(H>BASE*2){H=BASE*2;W=Math.round(BASE*2*bw/bh);}'
+$p = Swap $p 'let W=512,H=Math.round(512*bh/bw);if(H>1024){H=1024;W=Math.round(1024*bw/bh);}' 'const BASE=T.img||T.sampleImg?1024:512;let W=BASE,H=Math.round(BASE*bh/bw);if(H>BASE*2){H=BASE*2;W=Math.round(BASE*2*bw/bh);}'
+# a laid sample (several tiles photographed together) covers its real tile count; a single-tile close-up goes in every tile
+$p = Swap $p 'for(let j=0;j<ny;j++){const off=T.kind===''wood''' 'if(T.sampleImg){const sw=pw*T.sampleTiles[0],sh=ph*T.sampleTiles[1];for(let yy=0;yy<H;yy+=sh)for(let xx=0;xx<W;xx+=sw)x.drawImage(T.sampleImg,xx,yy,sw,sh);}else for(let j=0;j<ny;j++){const off=T.kind===''wood'''
 $p = Swap $p 'x.fillStyle=shade(T.base,v);x.fillRect(ox,oy,pw,ph);' 'if(T.img){if(r()<.5&&T.kind!==''wood''){x.save();x.translate(ox+pw,oy);x.scale(-1,1);x.drawImage(T.img,0,0,pw,ph);x.restore();}else x.drawImage(T.img,ox,oy,pw,ph);}else{x.fillStyle=shade(T.base,v);x.fillRect(ox,oy,pw,ph);}'
 $p = Swap $p 'if(T.kind===''marble''){const vl=' 'if(T.img){}else if(T.kind===''marble''){const vl='
 $p = Swap $p '<span class="pr">BD ${T.rate} per m²</span>' '<span class="pr">${T.ps===''tbc''?''Price TBC'':''BD ''+T.rate+'' per m²''}</span>'

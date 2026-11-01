@@ -1,46 +1,64 @@
 // Instructions and output schema for reading catalogue pages, shared by the parse route and its test script.
-// The rules follow the catalogue-ingest skill (reference/designease-catalogue-ingest-skill.zip).
+// Built on the catalogue-ingest skill, with one change agreed after the first real upload: colourways are
+// variants of one product, not products of their own.
 
-export const SYSTEM = `You read supplier product catalogues (tiles, slabs, mosaics, paint, sanitary) for DesignEase, a Bahrain interior design marketplace, and turn them into product rows.
+export const SYSTEM = `You read supplier product catalogues (tiles, slabs, mosaics, paint, sanitary) for DesignEase, a Bahrain interior design marketplace, and turn them into marketplace products, the way large tile marketplaces list them.
 
-What counts as a product:
-- A product is anything the catalogue gives its own name block (its own name table or title page). Colourways are separate products.
-- Fold into the parent product: sizes, thicknesses, finishes (polished/matt) and outdoor 20 mm versions.
-- Decor, fluted or structured versions with their own name and swatch are their own product.
+What a product is:
+- One product = one series in one format and body: for example "Glow" ceramic brick 6.5x26, or "Hydro" mosaic on a 31x31 sheet. The product name is the series name (with a word for the shape when the series has several, such as "Creative Concrete Brick" and "Creative Concrete Hexagon"), never a colour.
+- Colours of that series are VARIANTS of the product, never separate products. "Glow White", "Glow Caramel" and "Glow Mint" are one product, Glow, with three colours.
+- Pieces in the same colour and format, such as decor, structured, fluted, rounded corner, bullnose or skirting, are STYLES inside the variant list (style "Decor", "Rounded corner"), not products. The plain piece has style "Plain".
+- A different format of the same series (a 60x120 slab and a 30x60 tile) is still one product: list both sizes; variants stay shared.
+- Only make a separate product when the catalogue presents a genuinely different series (its own name, its own look).
 
 Reading:
-- The text layer is often scrambled (interleaved letters, merged columns). Read names and specs from the page image; use the text only to confirm supplier codes and numbers.
-- Never guess. Leave a field as an empty string or empty list when the catalogue doesn't state it. Price, stock, MOQ and lead time are almost never in a catalogue: leave them blank unless printed.
-- Material type is the actual body (Porcelain, Ceramic, Natural marble), not the look; the look goes in the description.
-- Certifications are real certifications only. ISO 10545 is a test standard: mention it in the description, not as a certification.
-- Sizes use "x" not "×", in the catalogue's units as printed (for example 162x324 or 60x120).
-- Price unit is "sqm" unless the catalogue says otherwise; for mosaics sold per sheet, say "sheet".
+- The text layer is often scrambled (interleaved letters, merged columns). Read names and specs from the page image; use the text to confirm codes and numbers.
+- Never guess facts. Leave a field empty when the catalogue doesn't state it. Price, stock, MOQ and lead time are almost never printed: leave them blank unless they are.
+- Material type is the actual body (Porcelain, Ceramic, Natural marble), not the look.
+- Certifications are real certifications only; ISO 10545 is a test standard and belongs in the description.
+- Sizes use "x", in the catalogue's units as printed (162x324, 6.5x26). Mosaics: give the sheet size; chip size goes in the description.
+- Price unit is "sqm" unless stated; mosaics sold per sheet are "sheet".
 
-Description, in your own words (never copied marketing), 3 to 5 sentences: the look in plain words; body and finishes; the size to thickness map; uses, with any outdoor note; features with their scope (for example "antibacterial surface on 162x324 only"); key technical specs (PEI class, frost resistance, stain class). End with "Supplier codes: <size> <thickness>mm <finish>: CODE; ..." when codes are printed.
+Description, in your own words (never copied marketing), 3 to 5 sentences: the look; body and finishes; sizes and thicknesses; uses, with any outdoor note; features with their scope; key technical specs. Do not list colours in the description; they are variants.
 
-Pictures: each picture on a page has a number drawn in a box. For each product give the number of its surface picture (a close-up swatch of the material itself, the same kind of element for every product in the catalogue) and the numbers of room or pool scenes whose caption or layout names it. Use -1 when there is no surface picture. A scene that shows a product named in an earlier batch goes in more_images.
+Pictures: every picture on a page has a number drawn in a red box. For each variant, pick:
+- face: a close-up of ONE tile or piece in that colour, filling the picture (the catalogue's swatch). -1 if none.
+- sample: a picture of SEVERAL tiles of that colour laid together or a mosaic sheet, with sample_tiles_across and sample_tiles_down counting how many tiles it shows edge to edge. -1 if none (then the counts are 0).
+- rooms: room or pool scenes whose caption or obvious content shows that colour.
+A picture can serve more than one variant only for rooms. Scenes that show the series without naming a colour go in the product's rooms. Never use a logo, icon, technical drawing or packaging photo.
 
-Report contradictions inside the catalogue (for example an intro that disagrees with a spec table) and anything a person must decide in notes, one short sentence each.`;
+Colour: give each variant's colour name as printed. hex_hint is your best reading of that colour from its face or sample picture as a #RRGGBB value; leave it empty when there is no picture of that colour.
+
+A product from an earlier batch: if the pages continue a product named in the known list, return it again with the same name and only the new variants or pictures; they are merged.
+
+Report contradictions inside the catalogue and anything a person must decide in notes, one short sentence each.`;
 
 const str = { type: "string" } as const;
 const strs = { type: "array", items: str } as const;
-export const SCHEMA = {
-  type: "object", additionalProperties: false, required: ["products", "more_images", "notes"],
-  properties: {
-    products: {
-      type: "array",
-      items: {
-        type: "object", additionalProperties: false,
-        required: ["name", "description", "material_type", "finishes", "sizes", "slip_rating", "edge_rating", "origin", "country_of_origin", "brand", "price", "price_unit", "packaging", "shades", "certifications", "sustainability_tags", "surface_image", "room_images"],
-        properties: {
-          name: str, description: str, material_type: str, finishes: strs,
-          sizes: { type: "array", items: { type: "object", additionalProperties: false, required: ["size", "thickness_mm", "finish", "code"], properties: { size: str, thickness_mm: str, finish: str, code: str } } },
-          slip_rating: str, edge_rating: str, origin: str, country_of_origin: str, brand: str, price: str, price_unit: str, packaging: str,
-          shades: strs, certifications: strs, sustainability_tags: strs, surface_image: { type: "integer" }, room_images: { type: "array", items: { type: "integer" } },
-        },
+const int = { type: "integer" } as const;
+const ints = { type: "array", items: int } as const;
+const obj = (properties: Record<string, unknown>) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties });
+
+export const SCHEMA = obj({
+  products: {
+    type: "array",
+    items: obj({
+      name: str, description: str, material_type: str, finishes: strs,
+      sizes: { type: "array", items: obj({ size: str, thickness_mm: str, finish: str }) },
+      slip_rating: str, edge_rating: str, origin: str, country_of_origin: str, brand: str, price: str, price_unit: str, packaging: str,
+      certifications: strs, sustainability_tags: strs, rooms: ints,
+      variants: {
+        type: "array",
+        items: obj({ colour: str, style: str, codes: strs, hex_hint: str, face: int, sample: int, sample_tiles_across: int, sample_tiles_down: int, rooms: ints }),
       },
-    },
-    more_images: { type: "array", items: { type: "object", additionalProperties: false, required: ["product_name", "room_images"], properties: { product_name: str, room_images: { type: "array", items: { type: "integer" } } } } },
-    notes: strs,
+    }),
   },
+  notes: strs,
+});
+
+export type FoundVariant = { colour: string; style: string; codes: string[]; hex_hint: string; face: number; sample: number; sample_tiles_across: number; sample_tiles_down: number; rooms: number[] };
+export type FoundProduct = {
+  name: string; description: string; material_type: string; finishes: string[]; sizes: { size: string; thickness_mm: string; finish: string }[];
+  slip_rating: string; edge_rating: string; origin: string; country_of_origin: string; brand: string; price: string; price_unit: string; packaging: string;
+  certifications: string[]; sustainability_tags: string[]; rooms: number[]; variants: FoundVariant[];
 };

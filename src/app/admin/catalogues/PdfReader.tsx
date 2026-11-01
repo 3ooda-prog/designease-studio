@@ -4,9 +4,10 @@ import { useState } from "react";
 import Papa from "papaparse";
 import JSZip from "jszip";
 import { createClient } from "@/lib/supabase/client";
-import type { Found, PageInfo, Picture } from "@/lib/pdfCatalogue";
+import type { PageInfo, Picture } from "@/lib/pdfCatalogue";
+import type { FoundProduct } from "@/lib/cataloguePrompt";
 
-type Result = { csv: File; zip: File; count: number; images: number; notes: string[]; lowRes: number; meta: { brand: string; collection: string; year: string } };
+type Result = { csv: File; zip: File; count: number; variants: number; images: number; notes: string[]; lowRes: number; meta: { brand: string; collection: string; year: string } };
 const BATCH = 5, PARALLEL = 2;
 
 function download(file: File) {
@@ -41,8 +42,8 @@ export default function PdfReader({ onUse }: { onUse: (r: Result) => void }) {
       const batches: PageInfo[][] = [];
       for (let i = 0; i < useful.length; i += BATCH) batches.push(useful.slice(i, i + BATCH));
 
-      const found: Found[] = [], notes: string[] = [];
-      const byName = new Map<string, Found>();
+      const notes: string[] = [];
+      const byName = new Map<string, FoundProduct>();
       let doneB = 0;
       const ask = async (batch: PageInfo[]) => {
         const body = JSON.stringify({
@@ -52,25 +53,25 @@ export default function PdfReader({ onUse }: { onUse: (r: Result) => void }) {
         const r = await fetch("/api/catalogue/parse", { method: "POST", headers: { "Content-Type": "application/json" }, body });
         const j = await r.json().catch(() => ({ error: `Server error ${r.status}` }));
         if (!r.ok) throw new Error(j.error ?? `Server error ${r.status}`);
-        for (const p of j.products as Found[]) {
-          const k = p.name.trim().toLowerCase(), have = byName.get(k);
-          if (have) { have.room_images.push(...p.room_images); if (have.surface_image < 0) have.surface_image = p.surface_image; }
-          else { byName.set(k, p); found.push(p); }
-        }
-        for (const m of j.more_images as { product_name: string; room_images: number[] }[]) byName.get(m.product_name.trim().toLowerCase())?.room_images.push(...m.room_images);
+        lib.mergeFound(byName, j.products as FoundProduct[]);
         notes.push(...(j.notes as string[]));
-        setStep(`Claude has read ${++doneB} of ${batches.length} page groups… ${found.length} products so far`);
+        setStep(`Claude has read ${++doneB} of ${batches.length} page groups… ${byName.size} products so far`);
       };
       setStep(`Claude is reading ${useful.length} pages…`);
       for (let i = 0; i < batches.length; i += PARALLEL) await Promise.all(batches.slice(i, i + PARALLEL).map(ask));
+      const found = [...byName.values()];
       if (!found.length) throw new Error("No products were found in this PDF.");
 
-      // keep only pictures that exist, once each per product
-      found.forEach((p) => { p.room_images = [...new Set(p.room_images)].filter((x) => pictures.has(x) && x !== p.surface_image); if (!pictures.has(p.surface_image)) p.surface_image = -1; });
-      const surfaceIds = new Set(found.map((p) => p.surface_image).filter((x) => x > 0));
-      const wanted = [...new Set(found.flatMap((p) => [p.surface_image, ...p.room_images]).filter((x) => x > 0))].map((x) => pictures.get(x)!);
+      // drop picture numbers that don't exist, then cut every picture a product or colour uses
+      const ok = (x: number) => (pictures.has(x) ? x : -1);
+      found.forEach((p) => {
+        p.rooms = p.rooms.filter((x) => pictures.has(x));
+        p.variants.forEach((v) => { v.face = ok(v.face); v.sample = ok(v.sample); v.rooms = v.rooms.filter((x) => pictures.has(x)); });
+      });
+      const faceIds = found.flatMap((p) => p.variants.map((v) => v.face)).filter((x) => x > 0);
+      const wanted = [...new Set(found.flatMap((p) => [...p.rooms, ...p.variants.flatMap((v) => [v.face, v.sample, ...v.rooms])]).filter((x) => x > 0))].map((x) => pictures.get(x)!);
       setStep("Cutting product images at full resolution…");
-      const crops = await lib.cropPictures(pdf, wanted, surfaceIds, (d, t) => setStep(`Cutting images: page ${d} of ${t}…`));
+      const crops = await lib.cropPictures(pdf, wanted, new Set<number>(), (d, t) => setStep(`Cutting images: page ${d} of ${t}…`));
 
       // serial IDs continue from the last TIL number already in the marketplace
       const { data: serials } = await createClient().from("products").select("serial_id").like("serial_id", "TIL-%");
@@ -81,10 +82,11 @@ export default function PdfReader({ onUse }: { onUse: (r: Result) => void }) {
       const csv = new File([csvText], `designease-bulk-upload-${prefix}-${year}.csv`, { type: "text/csv" });
       const zip = new JSZip(); files.forEach((x) => zip.file(x.name, x.blob));
       const zipFile = new File([await zip.generateAsync({ type: "blob" })], `${prefix}-${year}-product-images.zip`, { type: "application/zip" });
-      const lowRes = [...surfaceIds].filter((x) => (crops.get(x)?.w ?? 0) < 1000).length;
-      const noSurface = found.filter((p) => p.surface_image < 0).map((p) => p.name);
-      if (noSurface.length) notes.push(`No surface swatch found for: ${noSurface.slice(0, 8).join(", ")}${noSurface.length > 8 ? "…" : ""}.`);
-      setRes({ csv, zip: zipFile, count: rows.length, images: files.length, notes: [...new Set(notes)], lowRes, meta });
+      const lowRes = [...new Set(faceIds)].filter((x) => Math.min(crops.get(x)?.w ?? 0, crops.get(x)?.h ?? 0) < 400).length;
+      const noPhoto = found.flatMap((p) => p.variants.filter((v) => v.face < 0 && v.sample < 0).map((v) => `${p.name} ${v.colour}${/^plain$/i.test(v.style) ? "" : ` ${v.style}`}`));
+      if (noPhoto.length) notes.push(`No photo of its own for ${noPhoto.length} colour${noPhoto.length > 1 ? "s" : ""} (${noPhoto.slice(0, 6).join(", ")}${noPhoto.length > 6 ? "…" : ""}); they will show another colour's photo recoloured, marked as approximate.`);
+      const variantCount = found.reduce((n, p) => n + p.variants.length, 0);
+      setRes({ csv, zip: zipFile, count: rows.length, variants: variantCount, images: files.length, notes: [...new Set(notes)], lowRes, meta });
       setStep("");
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e)); setStep("");
@@ -109,7 +111,7 @@ export default function PdfReader({ onUse }: { onUse: (r: Result) => void }) {
       </div>
       {res && (
         <div className="note" style={{ marginTop: 14 }}>
-          <p><b>{res.count} products</b> and {res.images} images ready.{res.lowRes ? ` ${res.lowRes} surface image${res.lowRes > 1 ? "s are" : " is"} under 1000 px: ask the supplier for original face scans.` : ""}</p>
+          <p><b>{res.count} products</b> with {res.variants} colours and styles, and {res.images} images ready.{res.lowRes ? ` ${res.lowRes} tile close-up${res.lowRes > 1 ? "s are" : " is"} under 400 px in the PDF: ask the supplier for original face scans.` : ""}</p>
           {res.notes.length > 0 && <ul className="iss" style={{ color: "var(--ink-2)" }}>{res.notes.slice(0, 12).map((n) => <li key={n}>{n}</li>)}</ul>}
           <div className="adm-bar" style={{ marginTop: 10 }}>
             <button type="button" className="btn sm ghostb" onClick={() => download(res.csv)}>Download CSV</button>

@@ -1,3 +1,5 @@
+import { variantKey, type Variant } from "@/lib/variants";
+
 // Maps rows of the DesignEase bulk-upload CSV (see the catalogue-ingest skill) onto products.
 // Nothing is guessed: blank cells stay blank, and anything doubtful becomes an issue for the reviewer.
 
@@ -20,6 +22,7 @@ export type Mapped = {
   packaging: string | null; color_variants: { name: string; hex: string | null }[]; images: string[]; certifications: string[];
   sustainability_tags: string[]; size_options: string[]; supplier_name: string | null; category: Category; colour_family: string | null;
   uses: string[]; anti_slip: boolean; render: Record<string, unknown>;
+  variants: Variant[];   // file names until published, then public URLs
 };
 
 const blank = (v: unknown) => (v == null || String(v).trim() === "" ? null : String(v).trim());
@@ -28,7 +31,7 @@ const num = (v: unknown) => { const s = blank(v); if (!s) return null; const n =
 
 const COLOURS: [string, string][] = [["White", "#F2F0EB"], ["Beige", "#D8C6A6"], ["Grey", "#9A9A96"], ["Black", "#262626"], ["Brown", "#7A5338"], ["Green", "#8CA289"], ["Blue", "#22406A"]];
 const rgb = (h: string) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
-function colourFamily(hex: string | null) {
+export function colourFamily(hex: string | null) {
   if (!hex) return null;
   const a = rgb(hex);
   return COLOURS.map(([n, h]) => { const b = rgb(h); return [n, (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2] as const; })
@@ -76,8 +79,20 @@ export function mapRow(raw: Record<string, string>, zipNames: Set<string> | null
   });
   const sizes = list(raw["Size Options"]).map((s) => s.replace(/×/g, "x"));
   const images = list(raw["Image Uploads"]);
-  if (zipNames) images.filter((f) => !zipNames.has(f)).forEach((f) => issues.push(`Image missing from zip: ${f}`));
-  if (!images.length) issues.push("No images");
+  // colours: the PDF reader's Variants column when present, else one variant per listed colour
+  let variants: Variant[] = [];
+  if (blank(raw["Variants"])) {
+    try {
+      const v = JSON.parse(raw["Variants"]) as { variants: Variant[]; rooms: string[] };
+      variants = v.variants.map((x) => ({ ...x, key: x.key || variantKey(x.colour, x.style), codes: x.codes ?? [], rooms: x.rooms ?? [] }));
+    } catch { issues.push("The Variants column isn't valid; colours were read from Color Variant Details instead"); }
+  }
+  if (!variants.length) variants = colours.filter((c) => !/^(base|vein)$/i.test(c.name)).map((c) => ({ key: variantKey(c.name, "Plain"), colour: c.name, style: "Plain", hex: c.hex, hex_source: c.hex ? "catalogue" : null, codes: [], face: null, sample: null, sample_tiles: null, rooms: [] }));
+  const named = [...images, ...variants.flatMap((v) => [v.face, v.sample, ...v.rooms])].filter((f): f is string => !!f);
+  if (zipNames) [...new Set(named)].filter((f) => !zipNames.has(f)).forEach((f) => issues.push(`Image missing from zip: ${f}`));
+  if (!named.length) issues.push("No images");
+  const noPhoto = variants.filter((v) => !v.face && !v.sample).length;
+  if (variants.length && noPhoto) issues.push(`${noPhoto} of ${variants.length} colours have no photo of their own (shown recoloured, marked approximate)`);
 
   const thickness = list(raw["Thickness (mm)"]).map(Number);
   if (thickness.some((n) => !Number.isFinite(n))) issues.push("Thickness is not a number");
@@ -112,7 +127,7 @@ export function mapRow(raw: Record<string, string>, zipNames: Set<string> | null
       packaging: blank(raw["Packaging"]), color_variants: colours, images, certifications: list(raw["Certifications"]),
       sustainability_tags: list(raw["Sustainability Tags"]), size_options: sizes, supplier_name: blank(raw["Supplier"]), category,
       colour_family: colourFamily((render.base as string) ?? null), uses: category === "paint" ? ["paint"] : category === "cladding" ? ["clad", "wall"] : ["floor", "wall"],
-      anti_slip: /R1[1-3]/i.test(blank(raw["Slip Rating"]) ?? ""), render,
+      anti_slip: /R1[1-3]/i.test(blank(raw["Slip Rating"]) ?? ""), render, variants,
     },
   };
 }

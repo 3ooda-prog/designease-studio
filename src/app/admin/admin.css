@@ -25,6 +25,8 @@
 .iss { margin: 4px 0 0; padding-left: 16px; font-size: 12px; color: var(--wait); }
 .thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 4px; background: var(--sunk); display: block; }
 .sw { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--line-2); display: inline-block; vertical-align: middle; }
+.sw.approx { border-style: dashed; }
+.swrow { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 6px; }
 .adm .ptable td { vertical-align: top; }
 .adm .ptable input[type="number"] { width: 90px; }
 .adm .ptable select, .adm .ptable input { font-size: 13px; padding: 4px 6px; border: 1px solid var(--line-2); border-radius: 5px; background: var(--surface); color: var(--ink); }

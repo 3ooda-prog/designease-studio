@@ -24,7 +24,8 @@ async function StudioDashboard() {
   return (
     <div id="v-studio">
       <TopBar studio={studio} email={user?.email}>
-        {profile?.role === "admin" && <Link href="/admin" className="linkb">Marketplace admin</Link>}
+        <Link href="/marketplace" className="linkb">Marketplace</Link>
+        {profile?.role === "admin" && <Link href="/admin" className="linkb">Admin</Link>}
         <button type="button" className="btn sm" data-new>New project</button>
       </TopBar>
       <NewProjectWizard phases={phases} needs={docNeeds} studioId={(profile as { studio_id?: string } | null)?.studio_id ?? null} />

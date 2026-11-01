@@ -62,8 +62,8 @@ layoutFill();winOn('resize',layoutFill);
 /* ================= finishes ================= */
 const OUTDOOR=new Set(['terrace','balcony']),CIRC=new Set(['lobby','entry']),WET=new Set(['bath','wc','laundry','kitchen','kitchen2']);
 const VEIN=['None','Light','Medium','Heavy'];
-const TILES={};CAT.forEach(([id,name,mat,color,origin,finish,thick,size,tw,th,rate,kind,base,vein,veinCol,uses,anti,ps,img])=>{
-  TILES[id]={id,name,mat,color,origin,finish,thick,size:/\d/.test(size)?size+' cm':size,tw,th,area:+(tw*th).toFixed(4),rate,kind,base,vein,veinCol,uses,anti:!!anti,ps,img:img&&D.images?D.images[img]||null:null,
+const TILES={};CAT.forEach(([id,name,mat,color,origin,finish,thick,size,tw,th,rate,kind,base,vein,veinCol,uses,anti,ps,img,sample,sampleTiles])=>{
+  TILES[id]={id,name,mat,color,origin,finish,thick,size:/\d/.test(size)?size+' cm':size,tw,th,area:+(tw*th).toFixed(4),rate,kind,base,vein,veinCol,uses,anti:!!anti,ps,img:img&&D.images?D.images[img]||null:null,sampleImg:sample&&sampleTiles&&D.images?D.images[sample]||null:null,sampleTiles:sampleTiles||null,
     rough:{Polished:.18,Glossy:.15,Honed:.45,Matte:.7,Textured:.9}[finish]};});
 const COLORS={White:'#F2F0EB',Beige:'#D8C6A6',Grey:'#9A9A96',Black:'#262626',Brown:'#7A5338',Green:'#8CA289',Blue:'#22406A'};
 const FLT={color:null,mat:null,finish:null,vein:null,origin:null,thick:null,maxPrice:null,anti:false,sort:'price',adv:false,all:false};
@@ -110,13 +110,13 @@ const TEX={};
 function tileTex(key){
   if(TEX[key])return TEX[key];
   const T=TILES[key];const nx=Math.max(2,Math.ceil(1.2/T.tw)),ny=Math.max(2,Math.ceil(1.2/T.th));
-  const bw=nx*T.tw,bh=ny*T.th;const BASE=T.img?1024:512;let W=BASE,H=Math.round(BASE*bh/bw);if(H>BASE*2){H=BASE*2;W=Math.round(BASE*2*bw/bh);}
+  const bw=nx*T.tw,bh=ny*T.th;const BASE=T.img||T.sampleImg?1024:512;let W=BASE,H=Math.round(BASE*bh/bw);if(H>BASE*2){H=BASE*2;W=Math.round(BASE*2*bw/bh);}
   const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');
   const r=rng(key.charCodeAt(0)*97+key.charCodeAt(1)*13+7);const pw=W/nx,ph=H/ny,ppm=W/bw;
   const grout=T.kind==='gloss'?'rgba(238,235,229,.95)':T.kind==='wood'?'rgba(70,45,25,.38)':T.kind==='zellige'?'rgba(236,232,224,.9)':'rgba(255,255,255,.8)';
   const noGrout=['slat','fluted','micro'].includes(T.kind);
   const gw=noGrout?0:Math.max(1.2,(T.kind==='wood'?.0015:.003)*ppm);
-  for(let j=0;j<ny;j++){const off=T.kind==='wood'?((j*0.37)%1)*pw:0,oy=j*ph;
+  if(T.sampleImg){const sw=pw*T.sampleTiles[0],sh=ph*T.sampleTiles[1];for(let yy=0;yy<H;yy+=sh)for(let xx=0;xx<W;xx+=sw)x.drawImage(T.sampleImg,xx,yy,sw,sh);}else for(let j=0;j<ny;j++){const off=T.kind==='wood'?((j*0.37)%1)*pw:0,oy=j*ph;
     for(let i=-1;i<=nx;i++){const ox=i*pw+off;
       x.save();x.beginPath();x.rect(ox,oy,pw,ph);x.clip();
       const v=T.kind==='micro'?0:(r()-.5)*(T.kind==='slat'?.12:T.kind==='fluted'?.03:T.kind==='zellige'?.3:T.kind==='wood'?.18:T.kind==='gloss'?.1:.06);

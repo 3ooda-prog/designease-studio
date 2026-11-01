@@ -72,6 +72,8 @@ export default function ReviewCatalogue() {
         const { supplier_name, ...fields } = m;
         const { data: p, error } = await supabase.from("products").upsert({
           ...fields, catalogue_id: id, images: m.images.map(imgUrl), is_published: true, updated_at: new Date().toISOString(),
+          series: m.name, format: m.size_options[0] ?? null,
+          variants: (m.variants ?? []).map((v) => ({ ...v, face: v.face && imgUrl(v.face), sample: v.sample && imgUrl(v.sample), rooms: v.rooms.map(imgUrl) })),
         }, { onConflict: "serial_id" }).select("id").single();
         if (error) throw error;
         const sup = new Set(linked);
@@ -94,6 +96,15 @@ export default function ReviewCatalogue() {
     setBusy("");
   }
 
+  async function regroup() {
+    if (!confirm("Group this catalogue's colours into products? Each series becomes one product with its colours and styles; the extra colour rows are removed.")) return;
+    setBusy("Claude is grouping colours into products…"); setMsg("");
+    const r = await fetch(`/api/catalogue/${id}/regroup`, { method: "POST" });
+    const j = await r.json().catch(() => ({ error: `Server error ${r.status}` }));
+    setBusy("");
+    setMsg(r.ok ? `Grouped ${j.before} rows into ${j.after} products.${j.notes?.length ? " Notes: " + j.notes.join(" ") : ""}` : `Couldn't group: ${j.error}`);
+  }
+
   if (!cat) return <p className="empty">Loading…</p>;
   return (
     <>
@@ -105,6 +116,7 @@ export default function ReviewCatalogue() {
         </div>
         <div className="adm-bar">
           <span className="prog">{counts.pending} to review · {counts.approved} approved · {counts.published} published{counts.rejected ? ` · ${counts.rejected} rejected` : ""}</span>
+          {counts.published > 0 && <button type="button" className="btn ghostb" onClick={regroup} disabled={!!busy}>Group colours into products</button>}
           <button type="button" className="btn ghostb" onClick={approveClean} disabled={!counts.pending}>Approve all without blockers</button>
           <button type="button" className="btn" onClick={publish} disabled={!counts.approved || !!busy}>{busy || `Publish ${counts.approved || ""} approved`}</button>
         </div>
@@ -130,7 +142,11 @@ export default function ReviewCatalogue() {
             return (
               <tr key={r.id}>
                 <td>{m.images[0] ? <img className="thumb" src={imgUrl(m.images[0])} alt="" loading="lazy" /> : <span className="thumb" />}</td>
-                <td><b>{m.name || "Unnamed"}</b><small>{m.serial_id} · {m.brand ?? "No brand"}{m.render?.base ? <> · <span className="sw" style={{ background: m.render.base as string }} /></> : null}</small></td>
+                <td><b>{m.name || "Unnamed"}</b><small>{m.serial_id} · {m.brand ?? "No brand"}</small>
+                  {(m.variants ?? []).length > 0 && <span className="swrow" title={(m.variants ?? []).map((v) => `${v.colour}${/^plain$/i.test(v.style) ? "" : ` ${v.style}`}`).join(", ")}>
+                    {[...new Map((m.variants ?? []).map((v) => [v.colour, v])).values()].map((v) => <span key={v.key} className={`sw${v.face || v.sample ? "" : " approx"}`} style={{ background: v.hex ?? "var(--sunk)" }} />)}
+                    <small>{(m.variants ?? []).length} colours and styles</small></span>}
+                </td>
                 <td><small>{[m.material_type, m.finish.join(", "), m.thickness_mm.length ? `${m.thickness_mm.join(", ")} mm` : null].filter(Boolean).join(" · ")}</small><small>{m.size_options.join(", ")}</small><small>{m.country_of_origin ?? m.origin ?? ""}</small></td>
                 <td>
                   <div className="adm-bar">

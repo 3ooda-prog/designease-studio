@@ -4,21 +4,21 @@ import { useMemo, useState } from "react";
 import { useLoad } from "@/lib/useLoad";
 import { createClient } from "@/lib/supabase/client";
 import type { PriceStatus } from "@/lib/ingest";
+import { PRODUCT_FIELDS } from "@/lib/products";
+import { colours, primaryImage } from "@/lib/variants";
+import { ProductDialog, type MarketProduct } from "@/components/ProductView";
 
-type P = { id: string; serial_id: string; name: string; category: string; material_type: string | null; brand: string | null; country_of_origin: string | null;
-  origin: string | null; price: number | null; price_unit: string; price_status: PriceStatus; is_published: boolean; images: string[]; render: { base?: string; hex?: string };
-  catalogues: { title: string } | null };
+type P = MarketProduct & { is_published: boolean; catalogues: { title: string } | null };
 
 export default function ProductsPage() {
   const supabase = createClient();
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("all");
   const [ps, setPs] = useState("all");
+  const [open, setOpen] = useState<P | null>(null);
 
   const [items, , setItems] = useLoad(async () => {
-    const { data } = await supabase.from("products")
-      .select("id, serial_id, name, category, material_type, brand, country_of_origin, origin, price, price_unit, price_status, is_published, images, render, catalogues(title)")
-      .order("serial_id");
+    const { data } = await supabase.from("products").select(`${PRODUCT_FIELDS}, catalogues(title)`).order("serial_id");
     return (data ?? []) as unknown as P[];
   });
 
@@ -48,8 +48,12 @@ export default function ProductsPage() {
             <thead><tr><th></th><th>Product</th><th>Origin</th><th>Price (BHD)</th><th>Status</th><th>Marketplace</th></tr></thead>
             <tbody>{shown.map((p) => (
               <tr key={p.id}>
-                <td>{p.images[0] ? <img className="thumb" src={p.images[0]} alt="" loading="lazy" /> : <span className="thumb" style={{ background: p.render?.base ?? p.render?.hex }} />}</td>
-                <td><b>{p.name}</b><small>{p.serial_id} · {[p.material_type, p.brand, p.catalogues?.title].filter(Boolean).join(" · ") || p.category}</small></td>
+                <td>{(() => { const img = primaryImage(colours(p.variants)[0], p.images); return img ? <img className="thumb" src={img} alt="" loading="lazy" /> : <span className="thumb" style={{ background: p.render?.base ?? p.render?.hex }} />; })()}</td>
+                <td>
+                  <button type="button" className="linkb" style={{ fontWeight: 600, textAlign: "left" }} onClick={() => setOpen(p)}>{p.name}</button>
+                  <small>{p.serial_id} · {[p.material_type, p.brand, p.catalogues?.title].filter(Boolean).join(" · ") || p.category}</small>
+                  {p.variants.length > 0 && <span className="swrow">{colours(p.variants).slice(0, 10).map((v) => <span key={v.key} title={v.colour} className={`sw${v.face || v.sample ? "" : " approx"}`} style={{ background: v.hex ?? "var(--sunk)" }} />)}<small>{p.variants.length} colours and styles</small></span>}
+                </td>
                 <td>{p.country_of_origin ?? p.origin}</td>
                 <td><div className="adm-bar"><input type="number" step="0.001" min="0" defaultValue={p.price ?? ""} aria-label={`Price for ${p.name}`}
                   onBlur={(e) => { const v = e.target.value === "" ? null : Number(e.target.value); if (v !== p.price) save(p, { price: v, ...(v == null ? { price_status: "tbc" as PriceStatus } : {}) }); }} /><small>/ {p.price_unit}</small></div></td>
@@ -61,6 +65,7 @@ export default function ProductsPage() {
           </table></div>
         )}
       </div>
+      <ProductDialog p={open} onClose={() => setOpen(null)} />
     </>
   );
 }

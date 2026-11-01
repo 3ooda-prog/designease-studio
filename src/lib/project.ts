@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { createClient } from "@/lib/supabase/server";
+import { colourFamily } from "@/lib/ingest";
+import { borrowFrom, type Variant } from "@/lib/variants";
 
 const FINISHES = ["Polished", "Glossy", "Honed", "Matte", "Textured"];
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -10,16 +12,27 @@ type Room = { r: [number, number, number, number] };
 type Product = {
   id: string; serial_id: string; name: string; category: string; material_type: string | null; colour_family: string | null; country_of_origin: string | null;
   origin: string | null; finish: string[]; thickness_mm: number[]; size_options: string[]; price: number | null; price_status: string; uses: string[];
-  anti_slip: boolean; images: string[] | null; render: { kind?: string; base?: string; vein?: number; veinCol?: string; tw?: number; th?: number; hex?: string };
+  anti_slip: boolean; images: string[] | null; variants: unknown[] | null; render: { kind?: string; base?: string; vein?: number; veinCol?: string; tw?: number; th?: number; hex?: string };
 };
 
-// The prototype's catalogue row: [id,name,mat,color,origin,finish,thick,size,tw,th,rate,kind,base,vein,veinCol,uses,anti,priceStatus,surfacePhoto]
-function catRow(p: Product) {
+// The prototype's catalogue row, extended:
+// [id,name,mat,color,origin,finish,thick,size,tw,th,rate,kind,base,vein,veinCol,uses,anti,priceStatus,face,sample,sampleTiles]
+// face/sample are picture URLs; a "url#HEX" face means another colour's photo recoloured to HEX.
+// A product with colour variants becomes one row per variant, so each colour can be chosen on the plan.
+function catRows(p: Product) {
   const r = p.render ?? {};
   const fin = p.finish?.[0] === "Matt" ? "Matte" : p.finish?.[0];
-  return [p.serial_id, p.name, p.material_type ?? "Tile", p.colour_family ?? "Grey", p.country_of_origin ?? p.origin ?? "Origin to confirm",
-    FINISHES.includes(fin ?? "") ? fin : "Matte", p.thickness_mm?.[0] ?? 10, p.size_options?.[0] ?? "Size to confirm", r.tw ?? 0.6, r.th ?? 0.6,
-    p.price ?? 0, r.kind ?? "plain", r.base ?? "#BDB8B0", r.vein ?? 0, r.veinCol ?? "", p.uses ?? [], p.anti_slip ? 1 : 0, p.price_status, p.images?.[0] ?? null];
+  const row = (id: string, name: string, hex: string | null, face: string | null, sample: string | null, tiles: [number, number] | null) =>
+    [id, name, p.material_type ?? "Tile", (hex ? colourFamily(hex) : p.colour_family) ?? "Grey", p.country_of_origin ?? p.origin ?? "Origin to confirm",
+      FINISHES.includes(fin ?? "") ? fin : "Matte", p.thickness_mm?.[0] ?? 10, p.size_options?.[0] ?? "Size to confirm", r.tw ?? 0.6, r.th ?? 0.6,
+      p.price ?? 0, r.kind ?? "plain", hex ?? r.base ?? "#BDB8B0", r.vein ?? 0, r.veinCol ?? "", p.uses ?? [], p.anti_slip ? 1 : 0, p.price_status, face, sample, tiles];
+  const vs = (p.variants ?? []) as Variant[];
+  if (!vs.length) return [row(p.serial_id, p.name, null, p.images?.[0] ?? null, null, null)];
+  return vs.map((v) => {
+    const lend = borrowFrom(v, vs);
+    const face = v.face ?? (lend && v.hex ? `${lend.face ?? lend.sample}#${v.hex}` : null);
+    return row(`${p.serial_id}~${v.key}`, `${p.name} ${v.colour}${/^plain$/i.test(v.style) ? "" : ` ${v.style.toLowerCase()}`}`, v.hex, face, v.sample_tiles ? v.sample : null, v.sample_tiles);
+  });
 }
 
 export async function loadSheets(slug: string) {
@@ -40,7 +53,7 @@ export async function loadProject(slug: string) {
   const [{ data: cfg }, { data: docs }, { data: products }, { data: sels }, { data: miles }, { data: profile }] = await Promise.all([
     supabase.from("app_config").select("key, value").in("key", ["stages", "phases"]),
     supabase.from("documents").select("phase, title, ref, src, meta, facts, has_sheets, action, status, need_key").eq("project_id", project.id).order("created_at"),
-    supabase.from("products").select("id, serial_id, name, category, material_type, colour_family, country_of_origin, origin, finish, thickness_mm, size_options, price, price_status, uses, anti_slip, images, render").eq("is_published", true).order("serial_id"),
+    supabase.from("products").select("id, serial_id, name, category, material_type, colour_family, country_of_origin, origin, finish, thickness_mm, size_options, price, price_status, uses, anti_slip, images, variants, render").eq("is_published", true).order("serial_id"),
     supabase.from("selections").select("zone_id, surface, value").eq("project_id", project.id),
     supabase.from("milestones").select("stage, name, amount_bhd, status, note").eq("project_id", project.id).order("stage"),
     supabase.from("profiles").select("full_name, role, studios(name)").eq("id", user!.id).maybeSingle(),
@@ -55,7 +68,7 @@ export async function buildProjectData({ user, project, cfg, docs, products, sel
   const config = Object.fromEntries((cfg ?? []).map((r: any) => [r.key, r.value]));
   const all = (products ?? []) as Product[];
   const paints = all.filter((p) => p.category === "paint" && p.render?.hex).map((p) => [p.name, p.render.hex!]);
-  const cat = all.filter((p) => p.category !== "paint" && p.uses?.some((u) => ["floor", "wall", "clad"].includes(u))).map(catRow);
+  const cat = all.filter((p) => p.category !== "paint" && p.uses?.some((u) => ["floor", "wall", "clad"].includes(u))).flatMap(catRows);
 
   const plan = (project.plan ?? {}) as Record<string, { rooms: Room[] }>;
   const rooms = Object.values(plan).flatMap((f) => f.rooms ?? []);
@@ -84,7 +97,7 @@ export async function buildProjectData({ user, project, cfg, docs, products, sel
   const sheets = (await loadSheets(project.slug)).map((s) => ({ code: s.code, title: s.title, src: `/api/sheets/${project.slug}/${s.code}` }));
   const choices: Record<string, string> = {};
   (sels ?? []).forEach((s) => { if (s.value) choices[`${s.zone_id}:${s.surface}`] = s.value; });
-  const productIds = Object.fromEntries(all.map((p) => [p.serial_id, p.id]));
+  const productIds = Object.fromEntries(all.flatMap((p) => [[p.serial_id, p.id], ...((p.variants ?? []) as Variant[]).map((v) => [`${p.serial_id}~${v.key}`, p.id])]));
 
   return {
     user, profile, project,

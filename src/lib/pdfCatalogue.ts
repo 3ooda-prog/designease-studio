@@ -4,6 +4,8 @@
 // Follows the catalogue-ingest skill (reference/designease-catalogue-ingest-skill.zip).
 import * as pdfjs from "pdfjs-dist";
 import { TEMPLATE_COLUMNS } from "@/lib/ingest";
+import type { FoundProduct } from "@/lib/cataloguePrompt";
+import { variantKey } from "@/lib/variants";
 
 if (typeof window !== "undefined") {
   pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
@@ -11,12 +13,6 @@ if (typeof window !== "undefined") {
 
 export type Picture = { id: number; page: number; box: [number, number, number, number]; srcW: number; srcH: number };
 export type PageInfo = { page: number; text: string; jpeg: string; pictures: Picture[] };
-export type Found = {
-  name: string; description: string; material_type: string; finishes: string[];
-  sizes: { size: string; thickness_mm: string; finish: string; code: string }[];
-  slip_rating: string; edge_rating: string; origin: string; country_of_origin: string; brand: string; price: string; price_unit: string;
-  packaging: string; shades: string[]; certifications: string[]; sustainability_tags: string[]; surface_image: number; room_images: number[];
-};
 type Pdf = Awaited<ReturnType<typeof pdfjs.getDocument>["promise"]>;
 
 export const openPdf = async (file: File) => pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
@@ -137,8 +133,30 @@ const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]
 const titleCase = (s: string) => s.toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
 const uniq = <T,>(a: T[]) => [...new Set(a.filter((x) => x !== "" && x != null))];
 
-// One CSV row per product in the template's column order, plus the image files it names.
-export function buildRows(found: Found[], opts: { brand: string; collection: string; firstSerial: number; crops: Map<number, { blob: Blob; colours: { base: string; vein: string } }> }) {
+// Products found in different page batches come back separately; merge them by name, and variants by colour and style.
+export function mergeFound(into: Map<string, FoundProduct>, list: FoundProduct[]) {
+  for (const p of list) {
+    const k = p.name.trim().toLowerCase(), have = into.get(k);
+    if (!have) { into.set(k, { ...p, variants: p.variants.map((v) => ({ ...v })) }); continue; }
+    have.rooms = [...new Set([...have.rooms, ...p.rooms])];
+    for (const f of ["description", "material_type", "slip_rating", "edge_rating", "origin", "country_of_origin", "brand", "price", "packaging"] as const) if (!have[f] && p[f]) have[f] = p[f];
+    have.sizes.push(...p.sizes.filter((s) => !have.sizes.some((h) => h.size === s.size && h.thickness_mm === s.thickness_mm && h.finish === s.finish)));
+    for (const v of p.variants) {
+      const hv = have.variants.find((o) => variantKey(o.colour, o.style) === variantKey(v.colour, v.style));
+      if (!hv) { have.variants.push({ ...v }); continue; }
+      if (hv.face < 0) hv.face = v.face;
+      if (hv.sample < 0) { hv.sample = v.sample; hv.sample_tiles_across = v.sample_tiles_across; hv.sample_tiles_down = v.sample_tiles_down; }
+      hv.rooms = [...new Set([...hv.rooms, ...v.rooms])]; hv.codes = [...new Set([...hv.codes, ...v.codes])];
+      if (!hv.hex_hint) hv.hex_hint = v.hex_hint;
+    }
+  }
+}
+
+type Crop = { blob: Blob; w: number; h: number; colours: { base: string; vein: string } };
+
+// One CSV row per product in the template's column order, plus the image files it names. Each colour's
+// pictures, codes and colour value travel in the extra "Variants" column so nothing is lost on re-upload.
+export function buildRows(found: FoundProduct[], opts: { brand: string; collection: string; firstSerial: number; crops: Map<number, Crop> }) {
   const rows: Record<string, string>[] = [];
   const files: { name: string; blob: Blob }[] = [];
   const prefix = [slug(opts.brand), slug(opts.collection)].filter((s) => s !== "item").join("-") || "catalogue";
@@ -147,12 +165,30 @@ export function buildRows(found: Found[], opts: { brand: string; collection: str
     let base = `${prefix}-${slug(p.name)}`;
     while (seen.has(base)) base += "-2";
     seen.add(base);
-    const imgs: string[] = [];
-    const surf = opts.crops.get(p.surface_image);
-    if (surf) { const f = `${base}-surface.jpg`; files.push({ name: f, blob: surf.blob }); imgs.push(f); }
-    p.room_images.forEach((id, k) => { const c = opts.crops.get(id); if (c) { const f = `${base}-room-${k + 1}.jpg`; files.push({ name: f, blob: c.blob }); imgs.push(f); } });
+    const named = new Map<number, string>(), imgs: string[] = [];
+    const file = (id: number, name: string) => {
+      if (id < 1) return null;
+      if (named.has(id)) return named.get(id)!;
+      const c = opts.crops.get(id); if (!c) return null;
+      files.push({ name, blob: c.blob }); named.set(id, name); imgs.push(name); return name;
+    };
+    let room = 0;
+    const variants = p.variants.map((v) => {
+      const key = variantKey(v.colour, v.style);
+      const face = file(v.face, `${base}-${key}-face.jpg`), sample = file(v.sample, `${base}-${key}-sample.jpg`);
+      const photo = opts.crops.get(v.face) ?? opts.crops.get(v.sample);
+      return {
+        key, colour: v.colour, style: v.style || "Plain", codes: v.codes,
+        hex: photo ? photo.colours.base : /^#[0-9a-f]{6}$/i.test(v.hex_hint) ? v.hex_hint.toUpperCase() : null,
+        hex_source: photo ? "photo" : v.hex_hint ? "catalogue" : null,
+        face, sample, sample_tiles: sample && v.sample_tiles_across > 0 && v.sample_tiles_down > 0 ? [v.sample_tiles_across, v.sample_tiles_down] : null,
+        rooms: v.rooms.map((r) => file(r, `${base}-room-${++room}.jpg`)).filter(Boolean),
+      };
+    });
+    const productRooms = p.rooms.map((r) => file(r, `${base}-room-${++room}.jpg`)).filter(Boolean);
     const thick = uniq(p.sizes.map((s) => s.thickness_mm.replace(/[^\d.]/g, ""))).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
     const price = p.price.replace(/[^\d.]/g, "");
+    const swatches = uniq(variants.map((v) => v.colour)).map((c) => { const v = variants.find((x) => x.colour === c && x.hex); return v ? `${c} (${v.hex})` : c; });
     rows.push({
       "Serial ID": `TIL-${String(opts.firstSerial + i).padStart(3, "0")}`,
       "Product Name": titleCase(p.name), "Description": p.description, "Material Type": p.material_type,
@@ -161,10 +197,11 @@ export function buildRows(found: Found[], opts: { brand: string; collection: str
       "Price per Unit": price, "Availability": "", "Stock Quantity (SQM)": "", "Lead Time (Weeks)": "", "MOQ (SQM)": "",
       "Origin": p.origin, "Brand": p.brand || opts.brand, "Country of Origin": p.country_of_origin, "Price Unit": p.price_unit || "sqm",
       "Packaging": p.packaging,
-      "Color Variant Details": surf ? `Base (${surf.colours.base}); Vein (${surf.colours.vein})` : "",
+      "Color Variant Details": swatches.join("; "),
       "Image Uploads": imgs.join("; "), "Certifications": p.certifications.join("; "), "Sustainability Tags": p.sustainability_tags.join("; "),
       "Size Options": uniq(p.sizes.map((s) => s.size.replace(/×/g, "x").replace(/\s+/g, ""))).join("; "), "Supplier": "",
+      "Variants": JSON.stringify({ variants, rooms: productRooms }),
     });
   });
-  return { rows, files, columns: TEMPLATE_COLUMNS as readonly string[], prefix };
+  return { rows, files, columns: [...TEMPLATE_COLUMNS, "Variants"] as readonly string[], prefix };
 }
