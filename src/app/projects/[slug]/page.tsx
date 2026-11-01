@@ -1,0 +1,36 @@
+import { Suspense } from "react";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import TopBar from "@/components/TopBar";
+import { loadProject } from "@/lib/project";
+import ProjectView from "./ProjectView";
+import LiteView from "./LiteView";
+
+export default function Page({ params }: PageProps<"/projects/[slug]">) {
+  return <Suspense fallback={<div className="wrap"><p className="empty">Loading…</p></div>}><Project params={params} /></Suspense>;
+}
+
+async function Project({ params }: { params: PageProps<"/projects/[slug]">["params"] }) {
+  const { slug } = await params;
+  const data = await loadProject(slug);
+  if (!data) notFound();
+  const { project: p } = data;
+  const header = [p.name, p.parcel && `parcel ${p.parcel}`, p.land_class && `zone ${p.land_class.split(",")[0]}`, p.plot_area && `${Math.round(p.plot_area)} m²`].filter(Boolean).join(", ");
+
+  return (
+    <div id={data.hasPlan ? "v-project" : "v-lite"}>
+      <TopBar studio={data.studio} email={data.user?.email}>
+        <Link href="/" className="linkb">All projects</Link>
+        <span>{header}</span>
+        {p.code && <span className="idchip">Project {p.code}</span>}
+        {data.hasPlan && <button type="button" className="btn sm" id="docsBtn">Documents</button>}
+      </TopBar>
+      {data.hasPlan
+        ? <ProjectView projectId={p.id} engine={data.engine} markup={data.markup} productIds={data.productIds} />
+        : <LiteView
+            project={{ name: p.name, place: p.place, landClass: p.land_class, phase: p.phase, stageNow: p.stage_now, isSample: p.is_sample, mode: p.model_mode, note3d: p.note_3d }}
+            site={data.hasSite ? data.engine.site : null} stages={data.stages} phases={data.phases}
+            docs={data.engine.docs} />}
+    </div>
+  );
+}

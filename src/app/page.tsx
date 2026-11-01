@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import TopBar from "@/components/TopBar";
+import DashHero from "./DashHero";
 import { loadStudio } from "@/lib/data";
 
 function greeting(name: string | null | undefined) {
@@ -14,7 +15,7 @@ export default function Page() {
 }
 
 async function StudioDashboard() {
-  const { user, profile, studio, phases, projects, needs } = await loadStudio();
+  const { user, profile, studio, phases, stages, projects, needs } = await loadStudio();
   const today = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Bahrain" }).format(new Date());
   const waiting = needs.filter((n) => n.waiting).length;
   const phaseName = (p: number) => phases[p]?.n ?? `Phase ${p}`;
@@ -26,40 +27,10 @@ async function StudioDashboard() {
         <Link href="/projects/new" className="btn sm">New project</Link>
       </TopBar>
 
-      <section className="hero dhero" aria-label="Studio projects">
-        <div className="sky" data-env="dawn"></div>
-        <div className="sky on" data-env="noon"></div>
-        <div className="sky" data-env="dusk"></div>
-        <div className="sky" data-env="night"></div>
-        <div className="scrim"></div>
-        <div className="wrap hero-ui">
-          <div className="hero-top">
-            <div className="stage-title">
-              <div className="kicker">{today}</div>
-              <h1>{greeting(profile?.full_name)}</h1>
-              <p>
-                {projects.length ? `${projects.length} projects in the studio.` : "No projects yet."}
-                {waiting ? ` ${waiting} item${waiting > 1 ? "s" : ""} waiting on an inspection or payment.` : ""}
-              </p>
-            </div>
-          </div>
-          <ol className="carousel" aria-label="Projects">
-            {projects.slice(0, 3).map((p) => (
-              <li key={p.id}>
-                <div className="pcard">
-                  <div className="pc-main static">
-                    <span className="pc-ph">Phase {p.phase} of 8, {phaseName(p.phase).toLowerCase()}</span>
-                    <b>{p.name}</b>
-                    <span className="pc-pl">{p.place}{p.is_sample ? ", sample" : ""}</span>
-                    <span className="pc-bar"><i style={{ width: `${Math.round((p.phase / 8) * 100)}%` }}></i></span>
-                  </div>
-                  <Link className="pc-open" href={`/projects/${p.slug}`}>Open project</Link>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </div>
-      </section>
+      <DashHero
+        cards={projects.map((p) => ({ id: p.id, slug: p.slug, name: p.name, place: p.place, phase: p.phase, is_sample: p.is_sample, site: p.site }))}
+        phaseNames={phases.map((p) => p.n)} stageNames={stages.map((s) => s.name)} kicker={today} title={greeting(profile?.full_name)}
+        lead={`${projects.length ? `${projects.length} projects in the studio.` : "No projects yet."}${waiting ? ` ${waiting} item${waiting > 1 ? "s" : ""} waiting on an inspection or payment.` : ""}`} />
 
       <section className="studio-body">
         <div className="wrap">

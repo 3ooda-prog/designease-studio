@@ -1,0 +1,42 @@
+﻿[
+    {
+        "code":  "A-01",
+        "title":  "Site development plan",
+        "file":  "A-01.jpg"
+    },
+    {
+        "code":  "A-02",
+        "title":  "Ground floor plan",
+        "file":  "A-02.jpg"
+    },
+    {
+        "code":  "A-03",
+        "title":  "First floor plan",
+        "file":  "A-03.jpg"
+    },
+    {
+        "code":  "A-04",
+        "title":  "Second floor plan",
+        "file":  "A-04.jpg"
+    },
+    {
+        "code":  "A-06",
+        "title":  "Front elevation, west road",
+        "file":  "A-06.jpg"
+    },
+    {
+        "code":  "A-07",
+        "title":  "Rear elevation, east road",
+        "file":  "A-07.jpg"
+    },
+    {
+        "code":  "A-08",
+        "title":  "Left elevation, north",
+        "file":  "A-08.jpg"
+    },
+    {
+        "code":  "A-09",
+        "title":  "Right elevation, south",
+        "file":  "A-09.jpg"
+    }
+]
