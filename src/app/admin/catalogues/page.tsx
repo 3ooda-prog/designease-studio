@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useLoad } from "@/lib/useLoad";
+import PdfReader from "./PdfReader";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Papa from "papaparse";
@@ -22,6 +23,19 @@ export default function CataloguesPage() {
   const [prog, setProg] = useState("");
   const [err, setErr] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  // the PDF reader's output goes straight into this form, as if the files had been chosen by hand
+  function attachFromPdf(r: { csv: File; zip: File; meta: { brand: string; collection: string; year: string } }) {
+    const form = formRef.current; if (!form) return;
+    const set = (name: string, v: string) => { const el = form.elements.namedItem(name) as HTMLInputElement | null; if (el && v) el.value = v; };
+    set("brand", r.meta.brand); set("collection", r.meta.collection); set("year", r.meta.year);
+    set("title", [r.meta.brand, r.meta.collection, r.meta.year].filter(Boolean).join(" "));
+    const attach = (name: string, file: File) => { const el = form.elements.namedItem(name) as HTMLInputElement; const dt = new DataTransfer(); dt.items.add(file); el.files = dt.files; };
+    attach("csv", r.csv); attach("zip", r.zip);
+    setProg("Files attached from the PDF. Check the details, then upload.");
+    form.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   const [data] = useLoad(async () => {
     const [c, s, m] = await Promise.all([
@@ -115,10 +129,11 @@ export default function CataloguesPage() {
   return (
     <>
       <div className="adm-h">
-        <div><h2>Catalogues</h2><p>Upload a supplier catalogue as the bulk-upload CSV and its image zip (made with the catalogue-ingest skill). Rows are checked and held for review; nothing reaches the marketplace until you publish it.</p></div>
+        <div><h2>Catalogues</h2><p>Drop a supplier PDF to have the bulk-upload CSV and image zip made for you, or upload ones you already have. Rows are checked and held for review; nothing reaches the marketplace until you publish it.</p></div>
       </div>
+      <PdfReader onUse={attachFromPdf} />
       <div className="adm-grid">
-        <form className="sb-card" onSubmit={upload}>
+        <form className="sb-card" onSubmit={upload} ref={formRef}>
           <h3>Upload a catalogue</h3>
           <div className="adm-form">
             <label className="fld full"><span>Catalogue title</span><input name="title" required placeholder="e.g. RAK Maximus 2026" /></label>
