@@ -1,0 +1,35 @@
+import { Suspense } from "react";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import TopBar from "@/components/TopBar";
+import AdminNav from "./AdminNav";
+import { createClient } from "@/lib/supabase/server";
+import "./admin.css";
+
+// Reads the session cookie, so it streams inside Suspense rather than blocking prerender.
+async function AdminGate({ children }: { children: React.ReactNode }) {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  const { data: profile } = await supabase.from("profiles").select("role").eq("id", user!.id).maybeSingle();
+  if (profile?.role !== "admin") redirect("/");
+
+  return (
+    <div>
+      <TopBar studio="Marketplace admin" email={user?.email}>
+        <Link href="/" className="linkb">All projects</Link>
+      </TopBar>
+      <div className="wrap adm">
+        <AdminNav />
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export default function AdminLayout({ children }: LayoutProps<"/admin">) {
+  return (
+    <Suspense fallback={<div className="wrap adm"><p className="empty">Loading…</p></div>}>
+      <AdminGate>{children}</AdminGate>
+    </Suspense>
+  );
+}

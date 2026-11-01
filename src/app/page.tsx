@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import TopBar from "@/components/TopBar";
 import { loadStudio } from "@/lib/data";
@@ -8,7 +9,11 @@ function greeting(name: string | null | undefined) {
   return name ? `${part}, ${name.split(" ")[0]}` : part;
 }
 
-export default async function StudioDashboard() {
+export default function Page() {
+  return <Suspense fallback={<div className="wrap"><p className="empty">Loading…</p></div>}><StudioDashboard /></Suspense>;
+}
+
+async function StudioDashboard() {
   const { user, profile, studio, phases, projects, needs } = await loadStudio();
   const today = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Bahrain" }).format(new Date());
   const waiting = needs.filter((n) => n.waiting).length;
@@ -17,6 +22,7 @@ export default async function StudioDashboard() {
   return (
     <div id="v-studio">
       <TopBar studio={studio} email={user?.email}>
+        {profile?.role === "admin" && <Link href="/admin" className="linkb">Marketplace admin</Link>}
         <Link href="/projects/new" className="btn sm">New project</Link>
       </TopBar>
 

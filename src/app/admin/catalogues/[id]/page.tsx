@@ -1,0 +1,164 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { useLoad } from "@/lib/useLoad";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+import type { Mapped, PriceStatus } from "@/lib/ingest";
+
+type Row = { id: string; row_index: number; mapped: Mapped; issues: string[]; status: "pending" | "approved" | "rejected" | "published"; product_id: string | null };
+type Cat = { id: string; title: string; brand: string | null; collection: string | null; year: number | null; status: string; row_count: number; manufacturers: { name: string } | null };
+type Named = { id: string; name: string };
+
+const blocking = (r: Row) => !r.mapped.serial_id || !r.mapped.name;
+const PRICE_LABEL: Record<PriceStatus, string> = { confirmed: "Confirmed", estimated: "Estimated", tbc: "TBC" };
+
+export default function ReviewCatalogue() {
+  const { id } = useParams<{ id: string }>();
+  const supabase = createClient();
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState("");
+
+  const [data, load, setData] = useLoad(async () => {
+    const [c, r, s, l] = await Promise.all([
+      supabase.from("catalogues").select("id, title, brand, collection, year, status, row_count, manufacturers(name)").eq("id", id).single(),
+      supabase.from("ingest_rows").select("id, row_index, mapped, issues, status, product_id").eq("catalogue_id", id).order("row_index"),
+      supabase.from("suppliers").select("id, name").order("name"),
+      supabase.from("catalogue_suppliers").select("supplier_id").eq("catalogue_id", id),
+    ]);
+    return { cat: c.data as unknown as Cat, rows: (r.data ?? []) as Row[], suppliers: (s.data ?? []) as Named[], linked: (l.data ?? []).map((x) => x.supplier_id as string) };
+  }, id);
+  const cat = data?.cat ?? null, suppliers = data?.suppliers ?? [];
+  const rows = useMemo(() => data?.rows ?? [], [data]);
+  const linked = data?.linked ?? [];
+  const setRows = (f: (rs: Row[]) => Row[]) => setData((d) => (d ? { ...d, rows: f(d.rows) } : d));
+  const setLinked = (f: (l: string[]) => string[]) => setData((d) => (d ? { ...d, linked: f(d.linked) } : d));
+
+  const imgUrl = (name: string) => supabase.storage.from("product-images").getPublicUrl(`${id}/${name}`).data.publicUrl;
+  const counts = useMemo(() => ({
+    pending: rows.filter((r) => r.status === "pending").length, approved: rows.filter((r) => r.status === "approved").length,
+    published: rows.filter((r) => r.status === "published").length, rejected: rows.filter((r) => r.status === "rejected").length,
+  }), [rows]);
+
+  async function patch(row: Row, change: Partial<Mapped> | null, status?: Row["status"]) {
+    const next = { ...row, mapped: change ? { ...row.mapped, ...change } : row.mapped, status: status ?? row.status };
+    setRows((rs) => rs.map((r) => (r.id === row.id ? next : r)));
+    await supabase.from("ingest_rows").update({ mapped: next.mapped, status: next.status }).eq("id", row.id);
+  }
+
+  async function toggleSupplier(sid: string, on: boolean) {
+    setLinked((l) => (on ? [...l, sid] : l.filter((x) => x !== sid)));
+    if (on) await supabase.from("catalogue_suppliers").insert({ catalogue_id: id, supplier_id: sid });
+    else await supabase.from("catalogue_suppliers").delete().eq("catalogue_id", id).eq("supplier_id", sid);
+  }
+
+  async function approveClean() {
+    const ids = rows.filter((r) => r.status === "pending" && !blocking(r)).map((r) => r.id);
+    if (!ids.length) return;
+    await supabase.from("ingest_rows").update({ status: "approved" }).in("id", ids);
+    setRows((rs) => rs.map((r) => (ids.includes(r.id) ? { ...r, status: "approved" } : r)));
+  }
+
+  async function publish() {
+    const ready = rows.filter((r) => r.status === "approved");
+    if (!ready.length) return;
+    setBusy("Publishing…"); setMsg("");
+    try {
+      const byName = new Map(suppliers.map((s) => [s.name.toLowerCase(), s.id]));
+      for (const [i, r] of ready.entries()) {
+        setBusy(`Publishing ${i + 1} of ${ready.length}…`);
+        const m = r.mapped;
+        const { supplier_name, ...fields } = m;
+        const { data: p, error } = await supabase.from("products").upsert({
+          ...fields, catalogue_id: id, images: m.images.map(imgUrl), is_published: true, updated_at: new Date().toISOString(),
+        }, { onConflict: "serial_id" }).select("id").single();
+        if (error) throw error;
+        const sup = new Set(linked);
+        const own = supplier_name && byName.get(supplier_name.toLowerCase());
+        if (own) sup.add(own);
+        if (sup.size) {
+          await supabase.from("product_suppliers").upsert([...sup].map((supplier_id) => ({
+            product_id: p.id, supplier_id, price: m.price_status === "confirmed" ? m.price : null, price_status: m.price_status === "confirmed" ? "confirmed" : "tbc",
+          })), { onConflict: "product_id,supplier_id", ignoreDuplicates: true });
+        }
+        await supabase.from("ingest_rows").update({ status: "published", product_id: p.id }).eq("id", r.id);
+      }
+      const left = rows.filter((r) => r.status === "pending").length;
+      await supabase.from("catalogues").update({ status: left ? "reviewing" : "published" }).eq("id", id);
+      setMsg(`${ready.length} product${ready.length > 1 ? "s" : ""} published to the marketplace.`);
+      await load();
+    } catch (e) {
+      setMsg(`Publishing stopped: ${(e as { message?: string })?.message ?? e}`);
+    }
+    setBusy("");
+  }
+
+  if (!cat) return <p className="empty">Loading…</p>;
+  return (
+    <>
+      <div className="adm-h">
+        <div>
+          <Link href="/admin/catalogues" className="linkb">All catalogues</Link>
+          <h2>{cat.title}</h2>
+          <p>{[cat.brand, cat.collection, cat.year, cat.manufacturers?.name].filter(Boolean).join(" · ")} · <span className={`st ${cat.status}`}>{cat.status}</span></p>
+        </div>
+        <div className="adm-bar">
+          <span className="prog">{counts.pending} to review · {counts.approved} approved · {counts.published} published{counts.rejected ? ` · ${counts.rejected} rejected` : ""}</span>
+          <button type="button" className="btn ghostb" onClick={approveClean} disabled={!counts.pending}>Approve all without blockers</button>
+          <button type="button" className="btn" onClick={publish} disabled={!counts.approved || !!busy}>{busy || `Publish ${counts.approved || ""} approved`}</button>
+        </div>
+      </div>
+      {msg && <p className="auth-msg" role="status">{msg}</p>}
+
+      <div className="sb-card">
+        <div className="sb-h"><h3>Suppliers with this line in stock</h3><Link href="/admin/suppliers" className="linkb">Manage suppliers</Link></div>
+        {suppliers.length ? (
+          <div className="chk">{suppliers.map((s) => (
+            <label key={s.id}><input type="checkbox" checked={linked.includes(s.id)} onChange={(e) => toggleSupplier(s.id, e.target.checked)} />{s.name}</label>
+          ))}</div>
+        ) : <p className="empty">No suppliers yet.</p>}
+        <p className="dmeta" style={{ marginTop: 8 }}>Published products are linked to these suppliers with price TBC until each supplier confirms it.</p>
+      </div>
+
+      <div className="sb-card">
+        <div className="note" style={{ marginBottom: 12 }}>A price from the catalogue is shown to clients as <b>Estimated</b>. Mark it <b>Confirmed</b> only when a supplier has quoted it; leave it <b>TBC</b> when there is no figure.</div>
+        <div className="tblwrap"><table className="ptable">
+          <thead><tr><th></th><th>Product</th><th>Material and sizes</th><th>Price (BHD)</th><th>Checks</th><th>Decision</th></tr></thead>
+          <tbody>{rows.map((r) => {
+            const m = r.mapped, locked = r.status === "published";
+            return (
+              <tr key={r.id}>
+                <td>{m.images[0] ? <img className="thumb" src={imgUrl(m.images[0])} alt="" loading="lazy" /> : <span className="thumb" />}</td>
+                <td><b>{m.name || "Unnamed"}</b><small>{m.serial_id} · {m.brand ?? "No brand"}{m.render?.base ? <> · <span className="sw" style={{ background: m.render.base as string }} /></> : null}</small></td>
+                <td><small>{[m.material_type, m.finish.join(", "), m.thickness_mm.length ? `${m.thickness_mm.join(", ")} mm` : null].filter(Boolean).join(" · ")}</small><small>{m.size_options.join(", ")}</small><small>{m.country_of_origin ?? m.origin ?? ""}</small></td>
+                <td>
+                  <div className="adm-bar">
+                    <input type="number" step="0.001" min="0" value={m.price ?? ""} disabled={locked} aria-label="Price"
+                      onChange={(e) => { const v = e.target.value === "" ? null : Number(e.target.value); patch(r, { price: v, price_status: v == null ? "tbc" : m.price_status === "tbc" ? "estimated" : m.price_status }); }} />
+                    <small>/ {m.price_unit}</small>
+                  </div>
+                  <select value={m.price_status} disabled={locked} aria-label="Price status" style={{ marginTop: 6 }}
+                    onChange={(e) => patch(r, { price_status: e.target.value as PriceStatus })}>
+                    {(Object.keys(PRICE_LABEL) as PriceStatus[]).map((s) => <option key={s} value={s} disabled={s !== "tbc" && m.price == null}>{PRICE_LABEL[s]}</option>)}
+                  </select>
+                  {m.price_source === "matrix" && <small>From the origin matrix</small>}
+                </td>
+                <td>{r.issues.length ? <ul className="iss">{r.issues.map((i) => <li key={i}>{i}</li>)}</ul> : <small>No issues</small>}</td>
+                <td>
+                  {locked ? <span className="st published">published</span> : (
+                    <select value={r.status} aria-label="Decision" onChange={(e) => patch(r, null, e.target.value as Row["status"])}>
+                      <option value="pending">To review</option>
+                      <option value="approved" disabled={blocking(r)}>Approve</option>
+                      <option value="rejected">Reject</option>
+                    </select>
+                  )}
+                </td>
+              </tr>
+            );
+          })}</tbody>
+        </table></div>
+      </div>
+    </>
+  );
+}
