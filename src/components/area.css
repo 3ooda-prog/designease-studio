@@ -33,3 +33,4 @@
 .viewbar .wrap { display: flex; align-items: center; gap: 14px; padding-block: 8px; flex-wrap: wrap; }
 .viewbar span { font-size: 13px; color: var(--ink-3); }
 .views[data-view="area"] > section.hero, .views[data-view="area"] #v-project > section.hero, .views[data-view="area"] .hero { display: none; }
+.views[data-view="area"] .ihero { display: none; }
