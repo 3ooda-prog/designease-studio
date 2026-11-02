@@ -43,6 +43,15 @@ export async function loadSheets(slug: string) {
   } catch { return []; }
 }
 
+// Until a survey or drawings arrive the 3D shows an estimated plot instead of an empty canvas: square from the
+// registered plot area when known, else a typical 20 x 25 m villa plot. The page labels it as estimated.
+function estimatedSite(area: number | null) {
+  const a = area && area > 50 ? area : 500, w = a === 500 && !area ? 20 : Math.sqrt(a), d = a / w;
+  const r = (n: number) => Math.round(n * 10) / 10;
+  return { plot: [[0, 0], [r(w), 0], [r(w), r(d)], [0, r(d)]], edges: [{ kind: "road" }, { kind: "neighbour" }, { kind: "neighbour" }, { kind: "neighbour" }],
+    boundaryH: 2.1, levels: { bases: [0.45], heights: [3.2], slab: 0.3 }, floors: [], openings: [], balconies: [], landscape: {}, estimated: true, fromArea: !!area };
+}
+
 export async function loadProject(slug: string) {
   await connection(); // the week counter reads today's date, so this page renders per request
   const supabase = await createClient();
@@ -54,7 +63,7 @@ export async function loadProject(slug: string) {
 
   const [{ data: cfg }, { data: docs }, { data: products }, { data: sels }, { data: miles }, { data: profile }] = await Promise.all([
     supabase.from("app_config").select("key, value").in("key", ["stages", "phases"]),
-    supabase.from("documents").select("id, phase, title, ref, src, meta, facts, has_sheets, action, status, need_key, storage_path").eq("project_id", project.id).order("created_at"),
+    supabase.from("documents").select("id, phase, title, ref, src, meta, facts, has_sheets, action, status, need_key, storage_path, read_at").eq("project_id", project.id).order("created_at"),
     supabase.from("products").select("id, serial_id, name, category, material_type, colour_family, country_of_origin, origin, finish, thickness_mm, size_options, price, price_status, uses, anti_slip, images, variants, render").eq("is_published", true).order("serial_id"),
     supabase.from("selections").select("zone_id, surface, value").eq("project_id", project.id),
     supabase.from("milestones").select("stage, name, amount_bhd, status, note").eq("project_id", project.id).order("stage"),
@@ -109,11 +118,13 @@ export async function buildProjectData({ user, project, cfg, docs, products, sel
       stages: config.stages ?? [], phases: config.phases ?? [], paints, cat, plan, planCenter, weekLine, sheets, choices,
       waste: Number(project.waste ?? 0.1),
       site: { ...(project.site as object), name: project.name, stageNow: project.stage_now, phase: project.phase },
-      docs: (docs ?? []).map((d) => ({ p: d.phase, t: d.title, ref: d.ref ?? "", src: d.src ?? (d.status === "have" ? "upload" : "pending"), meta: d.meta ?? undefined, facts: d.facts ?? undefined, sheets: d.has_sheets || undefined, action: d.action ?? undefined, status: d.status, id: d.storage_path ? d.id : undefined })),
+      docs: (docs ?? []).map((d) => ({ p: d.phase, t: d.title, ref: d.ref ?? "", src: d.src ?? (d.status === "have" ? "upload" : "pending"), meta: d.meta ?? undefined, facts: d.facts ?? undefined, sheets: d.has_sheets || undefined, action: d.action ?? undefined, status: d.status, id: d.storage_path ? d.id : undefined, url: d.storage_path ? `/api/documents/${d.id}` : undefined })),
     },
     markup: { name: project.name, statusHTML },
     productIds,
     hasPlan: rooms.length > 0,
     hasSite: Array.isArray((project.site as { plot?: unknown[] })?.plot) && ((project.site as { plot: unknown[] }).plot.length > 2),
+    estimatedSite: estimatedSite(project.plot_area),
+    unreadDocs: (docs ?? []).filter((d: any) => d.storage_path && !d.read_at).map((d: any) => d.id as string),
   };
 }

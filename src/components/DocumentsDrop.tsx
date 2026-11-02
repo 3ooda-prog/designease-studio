@@ -1,0 +1,83 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+import { MAX_UPLOAD_MB } from "@/lib/uploads";
+
+type Item = { name: string; state: "uploading" | "reading" | "done" | "error"; note: string };
+
+// Drop any project document; it's stored privately, then Claude reads it, files it under its phase and fills
+// the project's empty details (parcel, zone, plot area and outline) from it.
+export async function uploadAndRead(projectId: string, phase: number, file: File, onState: (s: Item["state"], note: string) => void) {
+  const supabase = createClient();
+  onState("uploading", "Uploading…");
+  const path = `${projectId}/inbox/${Date.now()}-${file.name.replace(/[^\w.\-]+/g, "_")}`;
+  const { error: ue } = await supabase.storage.from("documents").upload(path, file);
+  if (ue) { onState("error", `Didn't upload: ${ue.message}`); return; }
+  const { data: doc, error: ie } = await supabase.from("documents").insert({ project_id: projectId, phase, title: file.name.replace(/\.[^.]+$/, ""), ref: file.name, status: "have", src: "upload", storage_path: path }).select("id").single();
+  if (ie || !doc) { onState("error", `Uploaded, but couldn't be listed: ${ie?.message}`); return; }
+  await readUploaded(doc.id, onState);
+}
+
+export async function readUploaded(documentId: string, onState: (s: Item["state"], note: string) => void) {
+  onState("reading", "Claude is reading it…");
+  const r = await fetch(`/api/documents/${documentId}/read`, { method: "POST" });
+  const j = await r.json().catch(() => ({ ok: false, error: `Server error ${r.status}` }));
+  if (j.ok) onState("done", `Filed as ${j.title}${j.filled?.length ? `; filled ${j.filled.map((f: string) => f.replace("_", " ")).join(", ")}` : ""}`);
+  else onState("error", `Saved, but not read: ${j.error}`);
+}
+
+export default function DocumentsDrop({ projectId, phase, unread = [] }: { projectId: string; phase: number; unread?: string[] }) {
+  const router = useRouter();
+  const [items, setItems] = useState<Item[]>([]);
+  const [over, setOver] = useState(false);
+
+  async function add(list: FileList | null) {
+    if (!list?.length) return;
+    const files = [...list];
+    const start = items.length;
+    setItems((it) => [...it, ...files.map((f) => ({ name: f.name, state: "uploading" as const, note: f.size > MAX_UPLOAD_MB * 1048576 ? `Over the ${MAX_UPLOAD_MB} MB limit per file` : "Waiting…" }))]);
+    for (const [i, f] of files.entries()) {
+      const set = (state: Item["state"], note: string) => setItems((it) => it.map((x, k) => (k === start + i ? { ...x, state, note } : x)));
+      if (f.size > MAX_UPLOAD_MB * 1048576) { set("error", `Over the ${MAX_UPLOAD_MB} MB limit per file. Split or compress it.`); continue; }
+      await uploadAndRead(projectId, phase, f, set);
+    }
+    router.refresh();
+  }
+
+  async function readPending() {
+    const start = items.length;
+    setItems((it) => [...it, ...unread.map((_, i) => ({ name: `Document ${i + 1} of ${unread.length}`, state: "reading" as const, note: "Waiting…" }))]);
+    for (const [i, id] of unread.entries()) await readUploaded(id, (state, note) => setItems((it) => it.map((x, k) => (k === start + i ? { ...x, state, note } : x))));
+    router.refresh();
+  }
+
+  return (
+    <div className="ppanel" style={{ marginTop: 16 }}>
+      <h3 style={{ fontSize: 22, marginBottom: 6 }}>Add documents</h3>
+      <p style={{ color: "var(--ink-2)", fontSize: 14, marginBottom: 12 }}>Drop deeds, survey certificates, permits, drawings or reports. Claude reads each one, files it under its phase and fills in the plot, zone and permit details it finds. The 3D sharpens as documents arrive.</p>
+      {unread.length > 0 && !items.length && (
+        <div className="wnote" style={{ marginBottom: 12, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+          <span>{unread.length} uploaded document{unread.length > 1 ? "s haven't" : " hasn't"} been read yet.</span>
+          <button type="button" className="btn sm" onClick={readPending}>Read {unread.length > 1 ? "them" : "it"} now</button>
+        </div>
+      )}
+      <label className="drop" style={over ? { borderColor: "var(--blueprint)", background: "var(--blueprint-soft)" } : undefined}
+        onDragEnter={() => setOver(true)} onDragLeave={() => setOver(false)} onDrop={() => setOver(false)}>
+        <input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.dwg,.dxf,.ifc" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+        <b>{over ? "Drop to add" : "Drop documents here, or click to choose"}</b><span>PDF or images are read automatically; CAD files are stored for the drawings layer. Up to {MAX_UPLOAD_MB} MB each.</span>
+      </label>
+      {items.length > 0 && (
+        <ul style={{ listStyle: "none", margin: "12px 0 0", padding: 0, display: "flex", flexDirection: "column", gap: 6, fontSize: 13.5 }}>
+          {items.map((it, i) => (
+            <li key={i} style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap" }}>
+              <span className={`dsrc ${it.state === "done" ? "ok" : it.state === "error" ? "wait" : "ex"}`}>{it.state === "done" ? "Read" : it.state === "error" ? "Check" : it.state === "reading" ? "Reading" : "Uploading"}</span>
+              <b style={{ fontWeight: 500 }}>{it.name}</b><small style={{ color: "var(--ink-2)" }}>{it.note}</small>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

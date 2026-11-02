@@ -33,3 +33,5 @@
 .adm-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .note { background: var(--blueprint-soft); border-radius: 8px; padding: 12px 14px; font-size: 13.5px; color: var(--ink-2); }
 .empty { color: var(--ink-3); font-size: 14px; padding: 18px 0; }
+.drop.got { border-style: solid; border-color: var(--ok); background: var(--ok-soft); }
+.drop.got b { color: var(--ok); }

@@ -78,6 +78,9 @@ $p = Swap $p 'waste=+b.dataset.w;' 'waste=+b.dataset.w;H.saveWaste(waste);'
 $p = Swap $p "document.getElementById('sendBtn').addEventListener('click',e=>{e.currentTarget.textContent='Sent to DesignEase sourcing';e.currentTarget.disabled=true;});" "document.getElementById('sendBtn').addEventListener('click',e=>{const btn=e.currentTarget;btn.disabled=true;btn.textContent='Sending…';H.requestQuote(quoteItems()).then(ok=>{btn.textContent=ok?'Sent to DesignEase sourcing':'Could not send. Try again';btn.disabled=!!ok;});});"
 $p = Swap $p "async function askClaude(text){const sample=window.claude?await window.claude.use('sample'):null;if(!sample)return null;" 'async function askClaude(text){const sample=H.claude;if(!sample)return null;'
 $p = Swap $p 'const PROJ=SITES[0];' 'const PROJ=D.site;'
+# uploaded documents open from the documents panel and the phase lists
+$p = Swap $p 'const open=d.facts||d.sheets||d.action;' 'const open=d.facts||d.sheets||d.action||d.url;'
+$p = Swap $p "const b=e.target.closest('[data-doc]');if(!b)return;const d=DOCS[+b.dataset.doc];" "const b=e.target.closest('[data-doc]');if(!b)return;const d=DOCS[+b.dataset.doc];if(d.url){window.open(d.url,'_blank','noopener');return;}"
 $p = [regex]::Replace($p, '(?<![.\w])addEventListener\(', 'winOn(')
 $p = $p.Replace('document.addEventListener(', 'docOn(')
 # the prototype indents nothing; keep its lines as they are inside the mount function

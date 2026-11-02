@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { useLoad } from "@/lib/useLoad";
 import PdfReader from "./PdfReader";
+import type { CatalogueMeta } from "@/lib/cataloguePrompt";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Papa from "papaparse";
@@ -13,6 +14,7 @@ import { checkColumns, mapRow, type MatrixRow } from "@/lib/ingest";
 type Cat = { id: string; title: string; brand: string | null; collection: string | null; year: number | null; status: string; row_count: number; created_at: string; manufacturers: { name: string } | null };
 type Named = { id: string; name: string };
 
+const size = (f: File) => (f.size > 1048576 ? `${(f.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(f.size / 1024))} KB`);
 const CATEGORIES = ["tile", "stone", "timber", "paint", "cladding", "sanitary", "other"];
 const MIME: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp" };
 
@@ -24,16 +26,22 @@ export default function CataloguesPage() {
   const [err, setErr] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   const formRef = useRef<HTMLFormElement>(null);
+  const [attached, setAttached] = useState<{ csv?: File; zip?: File }>({});
 
   // the PDF reader's output goes straight into this form, as if the files had been chosen by hand
-  function attachFromPdf(r: { csv: File; zip: File; meta: { brand: string; collection: string; year: string } }) {
+  function attachFromPdf(r: { csv: File; zip: File; meta: CatalogueMeta }) {
     const form = formRef.current; if (!form) return;
-    const set = (name: string, v: string) => { const el = form.elements.namedItem(name) as HTMLInputElement | null; if (el && v) el.value = v; };
-    set("brand", r.meta.brand); set("collection", r.meta.collection); set("year", r.meta.year);
-    set("title", [r.meta.brand, r.meta.collection, r.meta.year].filter(Boolean).join(" "));
+    const set = (name: string, v: string) => { const el = form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | null; if (el && v) el.value = v; };
+    const m = r.meta;
+    set("title", m.title || [m.brand, m.collection, m.year].filter(Boolean).join(" "));
+    set("brand", m.brand); set("collection", m.collection); set("year", (m.year.match(/d{4}/) ?? [""])[0]);
+    if (CATEGORIES.includes(m.category.toLowerCase())) set("category", m.category.toLowerCase());
+    const known = makers.find((x) => m.manufacturer && x.name.toLowerCase() === m.manufacturer.toLowerCase());
+    if (known) set("maker", known.id); else { set("newMaker", m.manufacturer); set("makerCountry", m.manufacturer_country); }
     const attach = (name: string, file: File) => { const el = form.elements.namedItem(name) as HTMLInputElement; const dt = new DataTransfer(); dt.items.add(file); el.files = dt.files; };
     attach("csv", r.csv); attach("zip", r.zip);
-    setProg("Files attached from the PDF. Check the details, then upload.");
+    setAttached({ csv: r.csv, zip: r.zip });
+    setProg("The CSV and image zip from the PDF are attached, and the details are filled in. Check them, then upload.");
     form.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -151,9 +159,9 @@ export default function CataloguesPage() {
                 ))}</div>
               ) : <small className="dmeta">No suppliers yet. <Link className="linkb" href="/admin/suppliers">Add suppliers</Link>; you can link them to this catalogue later.</small>}
             </div>
-            <label className="drop full"><input type="file" name="csv" accept=".csv,text/csv" required /><b>Bulk-upload CSV</b><span>The 25 template columns, one row per product.</span></label>
+            <label className={`drop full${attached.csv ? " got" : ""}`}><input type="file" name="csv" accept=".csv,text/csv" required onChange={(e) => setAttached((a) => ({ ...a, csv: e.target.files?.[0] }))} /><b>{attached.csv ? `Attached: ${attached.csv.name}` : "Bulk-upload CSV"}</b><span>{attached.csv ? `${size(attached.csv)}. Click to choose a different file.` : "The 25 template columns, one row per product."}</span></label>
             <a className="linkb full" href="/templates/designease-bulk-template.csv" download>Download the blank template</a>
-            <label className="drop full"><input type="file" name="zip" accept=".zip,application/zip" /><b>Product images (zip)</b><span>Optional. Surface and room images named as in the Image Uploads column.</span></label>
+            <label className={`drop full${attached.zip ? " got" : ""}`}><input type="file" name="zip" accept=".zip,application/zip" onChange={(e) => setAttached((a) => ({ ...a, zip: e.target.files?.[0] }))} /><b>{attached.zip ? `Attached: ${attached.zip.name}` : "Product images (zip)"}</b><span>{attached.zip ? `${size(attached.zip)}. Click to choose a different file.` : "Optional. Surface and room images named as in the Image Uploads column."}</span></label>
           </div>
           {err && <p className="auth-msg err" role="alert">{err}</p>}
           <div className="adm-bar" style={{ marginTop: 14 }}>

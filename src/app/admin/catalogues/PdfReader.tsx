@@ -5,10 +5,10 @@ import Papa from "papaparse";
 import JSZip from "jszip";
 import { createClient } from "@/lib/supabase/client";
 import type { PageInfo, Picture } from "@/lib/pdfCatalogue";
-import type { FoundProduct } from "@/lib/cataloguePrompt";
+import type { CatalogueMeta, FoundProduct } from "@/lib/cataloguePrompt";
 
-type Result = { csv: File; zip: File; count: number; variants: number; images: number; notes: string[]; lowRes: number; meta: { brand: string; collection: string; year: string } };
-const BATCH = 5, PARALLEL = 2;
+type Result = { csv: File; zip: File; count: number; variants: number; images: number; notes: string[]; lowRes: number; meta: CatalogueMeta };
+const BATCH = 3, PARALLEL = 2; // small batches keep each Claude call inside the host's 60-second function limit
 
 function download(file: File) {
   const url = URL.createObjectURL(file);
@@ -28,7 +28,9 @@ export default function PdfReader({ onUse, endpoint = "/api/catalogue/parse" }: 
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const file = f.get("pdf") as File;
-    const meta = { brand: String(f.get("brand") ?? "").trim(), collection: String(f.get("collection") ?? "").trim(), year: String(f.get("year") ?? "").trim() };
+    // what you typed wins; Claude fills the rest from the catalogue's cover and footers
+    const typed = { brand: String(f.get("brand") ?? "").trim(), collection: String(f.get("collection") ?? "").trim(), year: String(f.get("year") ?? "").trim() };
+    const meta: CatalogueMeta = { title: "", brand: typed.brand, collection: typed.collection, year: typed.year, category: "", manufacturer: "", manufacturer_country: "" };
     if (!file?.size) { setErr("Choose the catalogue PDF."); return; }
     setErr(""); setRes(null); setBusy(true);
     try {
@@ -44,6 +46,7 @@ export default function PdfReader({ onUse, endpoint = "/api/catalogue/parse" }: 
 
       const notes: string[] = [];
       const byName = new Map<string, FoundProduct>();
+      const pagesOf = new Map<string, Set<number>>();
       let doneB = 0;
       const ask = async (batch: PageInfo[]) => {
         const body = JSON.stringify({
@@ -54,6 +57,8 @@ export default function PdfReader({ onUse, endpoint = "/api/catalogue/parse" }: 
         const j = await r.json().catch(() => ({ error: `Server error ${r.status}` }));
         if (!r.ok) throw new Error(j.error ?? `Server error ${r.status}`);
         lib.mergeFound(byName, j.products as FoundProduct[]);
+        for (const p of j.products as FoundProduct[]) { const k = p.name.trim().toLowerCase(); pagesOf.set(k, new Set([...(pagesOf.get(k) ?? []), ...batch.map((b) => b.page)])); }
+        for (const [k, v] of Object.entries((j.catalogue ?? {}) as Partial<CatalogueMeta>)) if (v && !meta[k as keyof CatalogueMeta]) meta[k as keyof CatalogueMeta] = String(v).trim();
         notes.push(...(j.notes as string[]));
         setStep(`Claude has read ${++doneB} of ${batches.length} page groups… ${byName.size} products so far`);
       };
@@ -61,6 +66,23 @@ export default function PdfReader({ onUse, endpoint = "/api/catalogue/parse" }: 
       for (let i = 0; i < batches.length; i += PARALLEL) await Promise.all(batches.slice(i, i + PARALLEL).map(ask));
       const found = [...byName.values()];
       if (!found.length) throw new Error("No products were found in this PDF.");
+
+      // a catalogue never shows a product without a picture: send any picture-less product's pages back to Claude
+      const hasPicture = (p: FoundProduct) => p.rooms.length > 0 || p.variants.some((v) => v.face > 0 || v.sample > 0 || v.rooms.length > 0);
+      const bare = found.filter((p) => !hasPicture(p));
+      for (const [i, p] of bare.entries()) {
+        setStep(`Finding pictures for ${p.name} (${i + 1} of ${bare.length})…`);
+        const near = [...(pagesOf.get(p.name.trim().toLowerCase()) ?? [])];
+        const pgs = pages.filter((pg) => near.some((n) => Math.abs(n - pg.page) <= 1) && pg.pictures.length).slice(0, 6);
+        if (!pgs.length) continue;
+        const r = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+          catalogue: [meta.brand, meta.collection, meta.year].filter(Boolean).join(" "), known: [],
+          focus: `The product "${p.name}" (colours: ${p.variants.map((v) => v.colour).join(", ") || "not listed"}) was found without any picture. It is on these pages. Pick its swatch, laid sample and room pictures by number.`,
+          pages: pgs.map((x) => ({ page: x.page, jpeg: x.jpeg, text: x.text, pictures: x.pictures.map((q) => ({ id: q.id, w: Math.round(q.box[2] - q.box[0]), h: Math.round(q.box[3] - q.box[1]) })) })) }) });
+        if (r.ok) lib.mergeFound(byName, ((await r.json()).products as FoundProduct[]).map((q) => ({ ...q, name: p.name })));
+      }
+      const stillBare = found.filter((p) => !hasPicture(p)).map((p) => p.name);
+      if (stillBare.length) notes.push(`No picture could be matched to: ${stillBare.join(", ")}. Add one on the review page before publishing.`);
 
       // final pass: descriptions from all pages together, and only the notes that still apply
       setStep("Claude is writing the final descriptions…");

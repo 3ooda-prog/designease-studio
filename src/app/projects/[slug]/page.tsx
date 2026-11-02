@@ -5,6 +5,7 @@ import TopBar from "@/components/TopBar";
 import { loadProject } from "@/lib/project";
 import ProjectView from "./ProjectView";
 import LiteView from "./LiteView";
+import DocumentsDrop from "@/components/DocumentsDrop";
 
 export default function Page({ params }: PageProps<"/projects/[slug]">) {
   return <Suspense fallback={<div className="wrap"><p className="empty">Loading…</p></div>}><Project params={params} /></Suspense>;
@@ -26,10 +27,10 @@ async function Project({ params }: { params: PageProps<"/projects/[slug]">["para
         {data.hasPlan && <button type="button" className="btn sm" id="docsBtn">Documents</button>}
       </TopBar>
       {data.hasPlan
-        ? <ProjectView projectId={p.id} engine={data.engine} markup={data.markup} productIds={data.productIds} />
-        : <LiteView
+        ? <><ProjectView projectId={p.id} engine={data.engine} markup={data.markup} productIds={data.productIds} /><div className="wrap" style={{ paddingBottom: 48 }}><DocumentsDrop projectId={p.id} phase={p.phase} unread={data.unreadDocs} /></div></>
+        : <LiteView projectId={p.id} unread={data.unreadDocs}
             project={{ name: p.name, place: p.place, landClass: p.land_class, phase: p.phase, stageNow: p.stage_now, isSample: p.is_sample, mode: p.model_mode, note3d: p.note_3d }}
-            site={data.hasSite ? data.engine.site : null} stages={data.stages} phases={data.phases}
+            site={data.hasSite ? data.engine.site : data.estimatedSite} stages={data.stages} phases={data.phases}
             docs={data.engine.docs} />}
     </div>
   );

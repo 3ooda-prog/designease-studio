@@ -25,11 +25,14 @@ Pictures: every picture on a page has a number drawn in a red box. For each vari
 - face: a close-up of ONE tile or piece in that colour, filling the picture (the catalogue's swatch). -1 if none.
 - sample: a picture of SEVERAL tiles of that colour laid together or a mosaic sheet, with sample_tiles_across and sample_tiles_down counting how many tiles it shows edge to edge. -1 if none (then the counts are 0).
 - rooms: room or pool scenes whose caption or obvious content shows that colour.
+Every product in a catalogue is shown somewhere: each product must get at least one picture (a face, a sample or a room scene). When a colour has no swatch of its own, still give it the scenes that show it.
 A picture can serve more than one variant only for rooms. Scenes that show the series without naming a colour go in the product's rooms. Never use a logo, icon, technical drawing or packaging photo.
 
 Colour: give each variant's colour name as printed. hex_hint is your best reading of that colour from its face or sample picture as a #RRGGBB value; leave it empty when there is no picture of that colour.
 
 A product from an earlier batch: if the pages continue a product named in the known list, return it again with the same name and only the new variants or pictures; they are merged.
+
+Catalogue details: from the cover, back page or footers, give the catalogue title, brand as printed, collection or series name, year, the main product category (tile, stone, timber, paint, cladding, sanitary or other), the manufacturer and its country. Leave any you cannot see empty; later batches fill what earlier ones missed.
 
 Report contradictions inside the catalogue and anything a person must decide in notes, one short sentence each.`;
 
@@ -40,6 +43,7 @@ const ints = { type: "array", items: int } as const;
 const obj = (properties: Record<string, unknown>) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties });
 
 export const SCHEMA = obj({
+  catalogue: obj({ title: str, brand: str, collection: str, year: str, category: str, manufacturer: str, manufacturer_country: str }),
   products: {
     type: "array",
     items: obj({
@@ -67,6 +71,8 @@ export const FINALISE_SCHEMA = obj({
   products: { type: "array", items: obj({ name: str, description: str }) },
   notes: strs,
 });
+
+export type CatalogueMeta = { title: string; brand: string; collection: string; year: string; category: string; manufacturer: string; manufacturer_country: string };
 
 export type FoundVariant = { colour: string; style: string; codes: string[]; hex_hint: string; face: number; sample: number; sample_tiles_across: number; sample_tiles_down: number; rooms: number[] };
 export type FoundProduct = {

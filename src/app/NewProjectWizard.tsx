@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { MAX_UPLOAD_MB } from "@/lib/uploads";
+import { readUploaded } from "@/components/DocumentsDrop";
 
 type Phase = { n: string; d: string };
 type Need = { p: number; id: string; t: string; why: string; req?: number; layer?: string };
@@ -17,7 +19,7 @@ const RULES: [string, RegExp][] = [["deed", /deed|title/i], ["survey", /survey|c
 // URL name for a project: readable, with a short random tail so two "Riffa villa" projects never collide
 const makeSlug = (name: string) =>
   `${name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project"}-${Math.random().toString(36).slice(2, 6)}`;
-const blank = { step: 0, client: "", contact: "", name: "", type: "Villa", area: "", block: "", phase: 0 };
+const blank = { step: 0, client: "", contact: "", name: "", type: "Villa", area: "", block: "", plotArea: "", phase: 0 };
 
 // The prototype's "New project" dialog, saving to Supabase. Opens from any button marked data-new.
 export default function NewProjectWizard({ phases, needs, studioId }: { phases: Phase[]; needs: Need[]; studioId: string | null }) {
@@ -51,13 +53,15 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
     ["Floors and rooms", floors ? (cad ? "Exact from CAD" : "Traced, then you confirm") : "Waiting for architectural drawings", floors],
     ["Windows and doors", floors ? (cad ? "Exact from CAD" : "Read from the elevations") : "Drawn as solid walls until drawings arrive", floors],
     ["Landscape", "You add it in the design editor", true]];
-  const mode = plot && floors ? "Full model" : plot ? "Land only" : "Not yet";
+  const mode = plot && floors ? "Full model" : plot ? "Land only" : "Estimated plot";
   const set = (k: keyof typeof blank) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setW({ ...w, [k]: e.target.value });
 
   // Every file is kept and shown; its document type is guessed from the name and can be changed.
   function addPack(list: FileList | null) {
     if (!list?.length) return;
-    const added = [...list].map((file) => ({ file, need: RULES.find(([, re]) => re.test(file.name))?.[0] ?? "other" }));
+    const tooBig = [...list].filter((f) => f.size > MAX_UPLOAD_MB * 1048576);
+    setErr(tooBig.length ? `${tooBig.map((f) => `${f.name} (${kb(f.size)})`).join(", ")} ${tooBig.length > 1 ? "are" : "is"} over the ${MAX_UPLOAD_MB} MB limit per file. Split or compress ${tooBig.length > 1 ? "them" : "it"}, or add ${tooBig.length > 1 ? "them" : "it"} later once larger uploads are switched on.` : "");
+    const added = [...list].filter((f) => f.size <= MAX_UPLOAD_MB * 1048576).map((file) => ({ file, need: RULES.find(([, re]) => re.test(file.name))?.[0] ?? "other" }));
     const next = [...files, ...added.filter((a) => !files.some((f) => f.file.name === a.file.name && f.file.size === a.file.size))];
     setFiles(next); syncDocs(next);
   }
@@ -83,7 +87,7 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
       const place = [w.area, w.block && `block ${w.block}`].filter(Boolean).join(", ") || null;
       const { data: p, error: pe } = await supabase.from("projects").insert({
         studio_id: studioId, slug, name: w.name, client_id, building_type: w.type, area: w.area || null, block: w.block || null, place,
-        land_class: "From the Benayat file", phase: w.phase, stage_now: 0, model_mode: mode, model_published: false,
+        land_class: "From the Benayat file", plot_area: Number(w.plotArea) > 0 ? Number(w.plotArea) : null, phase: w.phase, stage_now: 0, model_mode: mode, model_published: false,
       }).select("id").single();
       if (pe) throw pe;
 
@@ -102,7 +106,12 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
         const s = state(n.id);
         docRows.push({ project_id: p.id, phase: n.p, need_key: n.id, title: n.t, ref: s === "later" ? "Client to send" : n.why, status: s === "have" ? "have" : s === "later" ? "later" : "missing", src: null, storage_path: null });
       }
-      if (docRows.length) { const { error } = await supabase.from("documents").insert(docRows); if (error) throw error; }
+      let toRead: string[] = [];
+      if (docRows.length) {
+        const { data: inserted, error } = await supabase.from("documents").insert(docRows).select("id, storage_path");
+        if (error) throw error;
+        toRead = (inserted ?? []).filter((d) => d.storage_path).map((d) => d.id);
+      }
 
       const missing = needed.filter((n) => n.req && state(n.id) !== "have");
       if (missing.length) await supabase.from("needs").insert(missing.map((n) => ({ project_id: p.id, title: `Upload the ${n.t.toLowerCase()}`, detail: `${w.name}. ${n.why}`, waiting: false })));
@@ -120,6 +129,11 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
       setToast(`Created ${w.name}${files.length ? ` with ${files.length} document${files.length > 1 ? "s" : ""} uploaded` : ""}. It opens at phase ${w.phase}, ${(phases[w.phase]?.n ?? "").toLowerCase()}.`);
       setTimeout(() => setToast(""), 4200);
       router.refresh();
+      // Claude reads each uploaded file in the background and fills the project from it
+      if (toRead.length) {
+        setToast(`Created ${w.name}. Claude is reading ${toRead.length} document${toRead.length > 1 ? "s" : ""} to fill in the plot and permit details…`);
+        (async () => { for (const id of toRead) await readUploaded(id, () => {}); setToast("Documents read. The project details and 3D are updated."); router.refresh(); setTimeout(() => setToast(""), 5000); })();
+      }
     } catch (e) {
       setBusy(false);
       setErr(`Couldn't create the project: ${(e as { message?: string })?.message ?? e}`);
@@ -152,6 +166,7 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
                   <label className="fld"><span>Building type</span><select value={w.type} onChange={set("type")}>{TYPES.map((t) => <option key={t}>{t}</option>)}</select></label>
                   <label className="fld"><span>Area</span><input value={w.area} onChange={set("area")} placeholder="e.g. Riffa" /></label>
                   <label className="fld"><span>Block</span><input value={w.block} onChange={set("block")} inputMode="numeric" placeholder="e.g. 909" /></label>
+                  <label className="fld"><span>Plot area (m²)</span><input value={w.plotArea} onChange={set("plotArea")} inputMode="decimal" placeholder="From the title deed, if known" /></label>
                 </div>
               </>}
               {w.step === 1 && <>
@@ -204,7 +219,7 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
                 <h3>What the 3D can show</h3>
                 <p className="wlead">The house is only drawn from documents. Anything we don&apos;t have stays plain rather than guessed.</p>
                 <ul className="ready">{layers.map(([n, s, ok]) => <li key={n}><span className={`rd ${ok ? "ok" : ""}`}></span><b>{n}</b><small>{s}</small></li>)}</ul>
-                <div className="wnote"><b>Starts as: {mode}.</b> {mode === "Full model" ? "You review the traced model over the drawings before the client sees it." : mode === "Land only" ? "The client sees the plot and boundary; the house appears when drawings arrive." : "The client sees the studio artwork until the survey arrives."}</div>
+                <div className="wnote"><b>Starts as: {mode}.</b> {mode === "Full model" ? "You review the traced model over the drawings before the client sees it." : mode === "Land only" ? "The client sees the plot and boundary; the house appears when drawings arrive." : "The 3D shows an estimated plot until the survey arrives, then sharpens as each document is read."}</div>
               </>}
               {w.step === 4 && <>
                 <h3>Review</h3>

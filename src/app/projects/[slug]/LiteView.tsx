@@ -1,11 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import DocumentsDrop from "@/components/DocumentsDrop";
 
 type Phase = { n: string; d: string };
 type Stage = { name: string };
 type Doc = { p: number; t: string; ref: string; status?: string; id?: string };
 type Props = {
+  projectId: string;
+  unread: string[];
   project: { name: string; place: string | null; landClass: string | null; phase: number; stageNow: number; isSample: boolean; mode: string; note3d: string | null };
   site: Record<string, unknown> | null; stages: Stage[]; phases: Phase[]; docs: Doc[];
 };
@@ -13,7 +16,7 @@ type Props = {
 const LST: Record<string, [string, string]> = { have: ["Received", "ok"], later: ["Client to send", "wait"], missing: ["Needed", "wait"], example: ["Example", "ex"], pending: ["Not yet", "ex"] };
 
 // The page for projects without a traced floor plan: 3D at its current stage (or an honest empty state), phases and documents.
-export default function LiteView({ project: p, site, stages, phases, docs }: Props) {
+export default function LiteView({ projectId, unread, project: p, site, stages, phases, docs }: Props) {
   const hero = useRef<HTMLElement>(null), canvas = useRef<HTMLCanvasElement>(null);
   const [view, setView] = useState(p.phase);
 
@@ -32,7 +35,8 @@ export default function LiteView({ project: p, site, stages, phases, docs }: Pro
     return () => { cancelled = true; scene?.destroy(); };
   }, [site, p.stageNow]);
 
-  const note = p.note3d ? p.note3d : site ? `Showing the ${(stages[p.stageNow]?.name ?? "current").toLowerCase()} stage.${p.isSample ? " Sample project." : ""}`
+  const est = (site as { estimated?: boolean; fromArea?: boolean } | null)?.estimated;
+  const note = est ? ((site as { fromArea?: boolean }).fromArea ? "Estimated plot from the registered area. Upload the survey certificate and drawings and the 3D becomes exact." : "Estimated plot of a typical size. Add the plot area, survey certificate or drawings and the 3D becomes exact.") : p.note3d ? p.note3d : site ? `Showing the ${(stages[p.stageNow]?.name ?? "current").toLowerCase()} stage.${p.isSample ? " Sample project." : ""}`
     : p.mode === "Land only" ? "The plot is drawn once you confirm the traced survey. The house appears when drawings arrive."
     : "The 3D appears once the survey certificate and drawings are uploaded and confirmed.";
   const fin = p.phase < 3 ? "Finish selections open at design development, once the floor plans are confirmed."
@@ -67,6 +71,7 @@ export default function LiteView({ project: p, site, stages, phases, docs }: Pro
               : <div className="drow">{body}</div>}</li>;
           }) : <li className="dmeta">No documents for this phase.</li>}</ul>
         </div>
+        <DocumentsDrop projectId={projectId} phase={p.phase} unread={unread} />
         <div className="ppanel lfin"><h3>Finishes</h3><p>{fin}</p></div>
       </div></section>
     </>

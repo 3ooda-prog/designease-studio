@@ -616,7 +616,7 @@ renderAll();
 /* ================= phases and documents ================= */
 const SRC={upload:['From your upload','ok'],ref:['Listed in permit','ref'],live:['Live in this project','ok'],example:['Example','ex'],pending:['Not yet','wait']};
 const PROJ=D.site;
-function docRow(d,i){const s=SRC[d.src];const open=d.facts||d.sheets||d.action;
+function docRow(d,i){const s=SRC[d.src];const open=d.facts||d.sheets||d.action||d.url;
   return `<li class="doc"><button type="button" class="drow" data-doc="${i}"${open?'':' disabled'}><span class="dic" aria-hidden="true">${d.src==='pending'?'':'PDF'}</span><span class="dtx"><b>${d.t}</b><small>${d.ref}</small></span><span class="dsrc ${s[1]}">${s[0]}</span></button>
     ${d.facts?`<dl class="dfacts" id="df${i}" hidden>${d.facts.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`:''}${d.meta?`<p class="dmeta">${d.meta}</p>`:''}</li>`;}
 function renderDocs(){document.getElementById('docList').innerHTML=PHASES.map((ph,p)=>{const ds=DOCS.map((d,i)=>[d,i]).filter(([d])=>d.p===p);if(!ds.length)return'';
@@ -631,7 +631,7 @@ function renderPhases(){
 }
 document.getElementById('phaseRail').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(b){curPhaseView=+b.dataset.p;renderPhases();}});
 function onDocClick(e){const g=e.target.closest('[data-go]');if(g){closeDrawer();document.getElementById('fin-h').scrollIntoView({behavior:reduce?'auto':'smooth'});return;}
-  const b=e.target.closest('[data-doc]');if(!b)return;const d=DOCS[+b.dataset.doc];
+  const b=e.target.closest('[data-doc]');if(!b)return;const d=DOCS[+b.dataset.doc];if(d.url){window.open(d.url,'_blank','noopener');return;}
   if(d.sheets){openLB(0);return;}if(d.action==='finishes'){closeDrawer();document.getElementById('fin-h').scrollIntoView({behavior:reduce?'auto':'smooth'});return;}
   const f=b.parentElement.querySelector('.dfacts');if(f){f.hidden=!f.hidden;b.setAttribute('aria-expanded',String(!f.hidden));}}
 document.getElementById('phasePanel').addEventListener('click',onDocClick);
