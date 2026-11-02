@@ -79,7 +79,7 @@ export default function CataloguesPage() {
       const { data: { user } } = await supabase.auth.getUser();
       const { data: cat, error: ce } = await supabase.from("catalogues").insert({
         title: f.get("title"), brand: f.get("brand") || null, collection: f.get("collection") || null,
-        year: f.get("year") ? Number(f.get("year")) : null, category: f.get("category"), manufacturer_id,
+        year: f.get("year") ? Number(f.get("year")) : new Date().getFullYear(), category: f.get("category"), manufacturer_id,
         status: "reviewing", row_count: rows.length, uploaded_by: user?.id,
       }).select("id").single();
       if (ce) throw ce;
@@ -139,7 +139,7 @@ export default function CataloguesPage() {
             <label className="fld full"><span>Catalogue title</span><input name="title" required placeholder="e.g. RAK Maximus 2026" /></label>
             <label className="fld"><span>Brand</span><input name="brand" /></label>
             <label className="fld"><span>Collection</span><input name="collection" /></label>
-            <label className="fld"><span>Year</span><input name="year" inputMode="numeric" defaultValue={new Date().getFullYear()} /></label>
+            <label className="fld"><span>Year</span><input name="year" inputMode="numeric" placeholder="This year if blank" /></label>
             <label className="fld"><span>Category</span><select name="category" defaultValue="tile">{CATEGORIES.map((c) => <option key={c} value={c}>{c[0].toUpperCase() + c.slice(1)}</option>)}</select></label>
             <label className="fld"><span>Manufacturer</span><select name="maker" defaultValue=""><option value="">New or not listed</option>{makers.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
             <label className="fld"><span>New manufacturer name</span><input name="newMaker" placeholder="Leave blank if picked" /></label>

@@ -56,6 +56,18 @@ export const SCHEMA = obj({
   notes: strs,
 });
 
+// The final pass: once every page is read, descriptions are rewritten from the merged facts and the notes
+// from each batch are reduced to the ones that still hold.
+export const FINALISE_SYSTEM = `You finish a catalogue import for DesignEase, a Bahrain interior design marketplace. You receive the products as merged from several page batches, and the notes each batch wrote.
+- Rewrite each product's description in your own words, 3 to 5 sentences, from the merged facts: the look; body and finishes; sizes and thicknesses; uses; key features and specs. Never claim a fact is missing when the merged facts contain it. Do not list colours (they are variants) or supplier codes.
+- Return the notes that still matter for a person reviewing the import, merged and de-duplicated, one short sentence each. Drop notes that later pages resolved (for example "sizes not given on these pages" when sizes are now known, or "no variants yet" when variants exist).
+Return every product by its exact name.`;
+
+export const FINALISE_SCHEMA = obj({
+  products: { type: "array", items: obj({ name: str, description: str }) },
+  notes: strs,
+});
+
 export type FoundVariant = { colour: string; style: string; codes: string[]; hex_hint: string; face: number; sample: number; sample_tiles_across: number; sample_tiles_down: number; rooms: number[] };
 export type FoundProduct = {
   name: string; description: string; material_type: string; finishes: string[]; sizes: { size: string; thickness_mm: string; finish: string }[];

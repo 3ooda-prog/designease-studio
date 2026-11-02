@@ -15,7 +15,11 @@ export type Picture = { id: number; page: number; box: [number, number, number, 
 export type PageInfo = { page: number; text: string; jpeg: string; pictures: Picture[] };
 type Pdf = Awaited<ReturnType<typeof pdfjs.getDocument>["promise"]>;
 
-export const openPdf = async (file: File) => pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+// Supplier PDFs often embed JPEG 2000 images and unembedded fonts; pdf.js needs its decoders and font data for those.
+export const openPdf = async (file: File) => pdfjs.getDocument({
+  data: new Uint8Array(await file.arrayBuffer()),
+  wasmUrl: "/pdfjs/wasm/", iccUrl: "/pdfjs/iccs/", cMapUrl: "/pdfjs/cmaps/", cMapPacked: true, standardFontDataUrl: "/pdfjs/standard_fonts/",
+}).promise;
 
 const MIN_PT = 60;      // ignore logos and icons smaller than this (PDF points)
 const THUMB_W = 1100;   // width of the page image sent to Claude
@@ -83,8 +87,36 @@ export async function readPage(pdf: Pdf, n: number, nextId: () => number): Promi
   return { page: n, text: str, jpeg, pictures };
 }
 
+// Tile close-ups are often staged: a backlit slab above a dark reflective floor, or a frame around the face.
+// Edge rows and columns much darker than the material are trimmed so only the surface itself remains.
+function trimDarkEdges(c: HTMLCanvasElement) {
+  const S = 160, k = Math.min(1, S / Math.max(c.width, c.height));
+  const sw = Math.max(8, Math.round(c.width * k)), sh = Math.max(8, Math.round(c.height * k));
+  const s = document.createElement("canvas"); s.width = sw; s.height = sh;
+  s.getContext("2d")!.drawImage(c, 0, 0, sw, sh);
+  const d = s.getContext("2d")!.getImageData(0, 0, sw, sh).data;
+  const lum = (x: number, y: number) => { const i = (y * sw + x) * 4; return d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114; };
+  const rows = Array.from({ length: sh }, (_, y) => { let t = 0; for (let x = 0; x < sw; x++) t += lum(x, y); return t / sw; });
+  const cols = Array.from({ length: sw }, (_, x) => { let t = 0; for (let y = 0; y < sh; y++) t += lum(x, y); return t / sh; });
+  const median = (a: number[]) => a.slice().sort((p, q) => p - q)[Math.floor(a.length / 2)];
+  const cut = (a: number[]) => {
+    const m = median(a), dark = (v: number) => v < m * 0.45;
+    let lo = 0, hi = a.length;
+    while (lo < a.length * 0.4 && dark(a[lo])) lo++;
+    while (hi > a.length * 0.6 && dark(a[hi - 1])) hi--;
+    return [lo, hi];
+  };
+  const [y0, y1] = cut(rows), [x0, x1] = cut(cols);
+  if (y0 === 0 && y1 === sh && x0 === 0 && x1 === sw) return c;
+  const X0 = Math.floor(x0 / k), Y0 = Math.floor(y0 / k), W = Math.max(1, Math.floor((x1 - x0) / k) - 2), H = Math.max(1, Math.floor((y1 - y0) / k) - 2);
+  const o = document.createElement("canvas"); o.width = W; o.height = H;
+  o.getContext("2d")!.drawImage(c, X0 + 1, Y0 + 1, W, H, 0, 0, W, H);
+  return o;
+}
+
 // Crops at the picture's own resolution (never downsampled), inset a few pixels to drop borders.
-export async function cropPictures(pdf: Pdf, wanted: Picture[], squareIds: Set<number>, onPage?: (done: number, total: number) => void) {
+// Pictures listed in faceIds are tile close-ups and get their dark staging trimmed.
+export async function cropPictures(pdf: Pdf, wanted: Picture[], faceIds: Set<number>, onPage?: (done: number, total: number) => void) {
   const byPage = new Map<number, Picture[]>();
   wanted.forEach((p) => byPage.set(p.page, [...(byPage.get(p.page) ?? []), p]));
   const out = new Map<number, { blob: Blob; w: number; h: number; colours: { base: string; vein: string } }>();
@@ -99,12 +131,12 @@ export async function cropPictures(pdf: Pdf, wanted: Picture[], squareIds: Set<n
     for (const p of pics) {
       let [x0, y0, x1, y1] = p.box.map((v) => Math.round(v * scale));
       x0 += 4; y0 += 4; x1 -= 4; y1 -= 4;
-      let w = x1 - x0, h = y1 - y0;
-      if (squareIds.has(p.id)) { const s = Math.min(w, h); x0 += Math.floor((w - s) / 2); y0 += Math.floor((h - s) / 2); w = h = s; }
-      const c = document.createElement("canvas"); c.width = w; c.height = h;
-      c.getContext("2d")!.drawImage(canvas, x0, y0, w, h, 0, 0, w, h);
+      const w = x1 - x0, h = y1 - y0;
+      const raw = document.createElement("canvas"); raw.width = w; raw.height = h;
+      raw.getContext("2d")!.drawImage(canvas, x0, y0, w, h, 0, 0, w, h);
+      const c = faceIds.has(p.id) ? trimDarkEdges(raw) : raw;
       const blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!), "image/jpeg", 0.93));
-      out.set(p.id, { blob, w, h, colours: sampleColours(c) });
+      out.set(p.id, { blob, w: c.width, h: c.height, colours: sampleColours(c) });
     }
     onPage?.(++done, byPage.size);
   }
@@ -134,7 +166,18 @@ const titleCase = (s: string) => s.toLowerCase().replace(/\b([a-z])/g, (m) => m.
 const uniq = <T,>(a: T[]) => [...new Set(a.filter((x) => x !== "" && x != null))];
 
 // Products found in different page batches come back separately; merge them by name, and variants by colour and style.
-export function mergeFound(into: Map<string, FoundProduct>, list: FoundProduct[]) {
+// "Luce Marble White" inside the product "Luce" is just "Marble White".
+const cleanColour = (product: string, colour: string) => {
+  const words = product.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  for (let n = words.length; n > 0; n--) {
+    const re = new RegExp(`^${words.slice(0, n).join("\\s+")}\\s+`, "i");
+    if (re.test(colour) && colour.replace(re, "").trim()) return colour.replace(re, "").trim();
+  }
+  return colour.trim();
+};
+
+export function mergeFound(into: Map<string, FoundProduct>, incoming: FoundProduct[]) {
+  const list = incoming.map((p) => ({ ...p, variants: p.variants.map((v) => ({ ...v, colour: cleanColour(p.name, v.colour) })) }));
   for (const p of list) {
     const k = p.name.trim().toLowerCase(), have = into.get(k);
     if (!have) { into.set(k, { ...p, variants: p.variants.map((v) => ({ ...v })) }); continue; }

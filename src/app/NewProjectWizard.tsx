@@ -25,15 +25,17 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
   const [open, setOpen] = useState(false);
   const [w, setW] = useState(blank);
   const [docs, setDocs] = useState<Record<string, DocState>>({});
-  const [files, setFiles] = useState<Record<string, File>>({});
+  const [files, setFiles] = useState<{ file: File; need: string }[]>([]);
+  const [over, setOver] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [busyText, setBusyText] = useState("");
   const [toast, setToast] = useState("");
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       if (!(e.target as HTMLElement).closest("[data-new]")) return;
-      e.preventDefault(); setW(blank); setDocs({}); setFiles({}); setErr(""); setOpen(true);
+      e.preventDefault(); setW(blank); setDocs({}); setFiles([]); setErr(""); setOpen(true);
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
     document.addEventListener("click", onClick); addEventListener("keydown", onKey);
@@ -52,12 +54,20 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
   const mode = plot && floors ? "Full model" : plot ? "Land only" : "Not yet";
   const set = (k: keyof typeof blank) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setW({ ...w, [k]: e.target.value });
 
+  // Every file is kept and shown; its document type is guessed from the name and can be changed.
   function addPack(list: FileList | null) {
-    if (!list) return;
-    const d = { ...docs }, f = { ...files };
-    [...list].forEach((file) => { const hit = RULES.find(([, re]) => re.test(file.name)); if (hit && needed.some((n) => n.id === hit[0])) { d[hit[0]] = "have"; f[hit[0]] = file; } });
-    setDocs(d); setFiles(f);
+    if (!list?.length) return;
+    const added = [...list].map((file) => ({ file, need: RULES.find(([, re]) => re.test(file.name))?.[0] ?? "other" }));
+    const next = [...files, ...added.filter((a) => !files.some((f) => f.file.name === a.file.name && f.file.size === a.file.size))];
+    setFiles(next); syncDocs(next);
   }
+  function syncDocs(list: { need: string }[]) {
+    const d = { ...docs };
+    list.forEach((f) => { if (f.need !== "other") d[f.need] = "have"; });
+    setDocs(d);
+  }
+  const fileFor = (id: string) => files.find((f) => f.need === id)?.file;
+  const kb = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
   async function create() {
     if (!studioId) { setErr("Your account isn't linked to a studio yet."); return; }
@@ -77,16 +87,20 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
       }).select("id").single();
       if (pe) throw pe;
 
-      const docRows = [];
+      // upload every file first, then record one document row per file and one per still-needed item
+      const docRows: Record<string, unknown>[] = [];
+      for (const [i, { file, need }] of files.entries()) {
+        setBusyText(`Uploading ${i + 1} of ${files.length}: ${file.name}`);
+        const storage_path = `${p.id}/${need}/${Date.now()}-${file.name.replace(/[^\w.\-]+/g, "_")}`;
+        const { error } = await supabase.storage.from("documents").upload(storage_path, file, { upsert: true });
+        if (error) throw new Error(`${file.name} didn't upload: ${error.message}`);
+        const n = needs.find((x) => x.id === need);
+        docRows.push({ project_id: p.id, phase: n?.p ?? w.phase, need_key: n ? need : null, title: n?.t ?? file.name.replace(/\.[^.]+$/, ""), ref: file.name, status: "have", src: "upload", storage_path });
+      }
       for (const n of needed) {
-        const s = state(n.id), file = files[n.id];
-        let storage_path: string | null = null;
-        if (file) {
-          storage_path = `${p.id}/${n.id}/${file.name}`;
-          const { error } = await supabase.storage.from("documents").upload(storage_path, file, { upsert: true });
-          if (error) throw error;
-        }
-        docRows.push({ project_id: p.id, phase: n.p, need_key: n.id, title: n.t, ref: file ? file.name : s === "later" ? "Client to send" : n.why, status: s === "have" ? "have" : s === "later" ? "later" : "missing", src: file ? "upload" : null, storage_path });
+        if (files.some((f) => f.need === n.id)) continue;
+        const s = state(n.id);
+        docRows.push({ project_id: p.id, phase: n.p, need_key: n.id, title: n.t, ref: s === "later" ? "Client to send" : n.why, status: s === "have" ? "have" : s === "later" ? "later" : "missing", src: null, storage_path: null });
       }
       if (docRows.length) { const { error } = await supabase.from("documents").insert(docRows); if (error) throw error; }
 
@@ -103,7 +117,7 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
       ]);
 
       setOpen(false); setBusy(false);
-      setToast(`Created ${w.name}. It opens at phase ${w.phase}, ${(phases[w.phase]?.n ?? "").toLowerCase()}.`);
+      setToast(`Created ${w.name}${files.length ? ` with ${files.length} document${files.length > 1 ? "s" : ""} uploaded` : ""}. It opens at phase ${w.phase}, ${(phases[w.phase]?.n ?? "").toLowerCase()}.`);
       setTimeout(() => setToast(""), 4200);
       router.refresh();
     } catch (e) {
@@ -154,10 +168,31 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
               {w.step === 2 && <>
                 <h3>Documents from earlier phases</h3>
                 <p className="wlead">Drop the whole pack at once and we sort it by file name, or add each one. Mark anything the client does not have as &quot;Later&quot;.</p>
-                <label className="drop"><input type="file" multiple accept=".pdf,.dwg,.dxf,.ifc,.jpg,.png" onChange={(e) => addPack(e.target.files)} /><b>Drop the document pack</b><span>PDF, DWG, DXF or IFC. Saved privately to this project.</span></label>
+                <label className="drop" style={over ? { borderColor: "var(--blueprint)", background: "var(--blueprint-soft)" } : undefined}
+                  onDragEnter={() => setOver(true)} onDragLeave={() => setOver(false)} onDrop={() => setOver(false)}>
+                  <input type="file" multiple accept=".pdf,.dwg,.dxf,.ifc,.jpg,.jpeg,.png" onChange={(e) => { addPack(e.target.files); e.target.value = ""; }} />
+                  <b>{over ? "Drop to add" : "Drop the document pack, or click to choose files"}</b><span>PDF, DWG, DXF, IFC or images. Saved privately to this project.</span>
+                </label>
+                {files.length > 0 && (
+                  <div className="wnote" style={{ marginTop: 12 }}>
+                    <b>Files added ({files.length})</b>
+                    <ul style={{ listStyle: "none", margin: "8px 0 0", padding: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+                      {files.map((f, i) => (
+                        <li key={`${f.file.name}-${i}`} style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                          <span style={{ flex: "1 1 200px", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={f.file.name}>{f.file.name} <small style={{ color: "var(--ink-3)" }}>{kb(f.file.size)}</small></span>
+                          <select aria-label={`Document type for ${f.file.name}`} value={f.need} onChange={(e) => { const next = files.map((x, k) => (k === i ? { ...x, need: e.target.value } : x)); setFiles(next); syncDocs(next); }}>
+                            {needs.map((n) => <option key={n.id} value={n.id}>{n.t}</option>)}
+                            <option value="other">Other document</option>
+                          </select>
+                          <button type="button" className="linkb" onClick={() => setFiles(files.filter((_, k) => k !== i))} aria-label={`Remove ${f.file.name}`}>Remove</button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 {list.length ? <ul className="need">{list.map((n) => (
                   <li key={n.id}>
-                    <div className="nd-t"><b>{n.t}{n.req ? "" : <> <em>optional</em></>}</b><small>{n.why}</small>{files[n.id] && <small className="fname">{files[n.id].name}</small>}</div>
+                    <div className="nd-t"><b>{n.t}{n.req ? "" : <> <em>optional</em></>}</b><small>{n.why}</small>{fileFor(n.id) && <small className="fname">{fileFor(n.id)!.name}</small>}</div>
                     <div className="seg mini" role="group" aria-label={n.t}>
                       <button type="button" aria-pressed={state(n.id) === "have"} onClick={() => setDocs({ ...docs, [n.id]: "have" })}>Have it</button>
                       <button type="button" aria-pressed={state(n.id) === "later"} onClick={() => setDocs({ ...docs, [n.id]: "later" })}>Later</button>
@@ -178,7 +213,7 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
                   <dt>Client</dt><dd>{w.client || "Not added yet"}</dd>
                   <dt>Joins at</dt><dd>Phase {w.phase}, {phases[w.phase]?.n.toLowerCase()}</dd>
                   <dt>Client plan</dt><dd>{w.phase >= 6 ? "Pro, from today" : w.phase >= 5 ? "Designer plan, Pro offered at the construction gate" : "Designer plan"}</dd>
-                  <dt>Documents</dt><dd>{haveN} of {list.length} received</dd>
+                  <dt>Documents</dt><dd>{files.length ? `${files.length} file${files.length > 1 ? "s" : ""} to upload` : "No files added"}{list.length ? `; ${haveN} of ${list.length} earlier-phase documents received` : ""}</dd>
                   <dt>3D</dt><dd>{mode}</dd>
                 </dl>
                 {miss.length > 0 && <div className="wnote warnb">Still needed: {miss.map((n) => n.t.toLowerCase()).join(", ")}. The project opens now and these show under &quot;Needs you&quot;.</div>}
@@ -187,7 +222,7 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
             </div>
             <footer className="wfoot">
               <button type="button" className="btn ghostb" hidden={w.step === 0} onClick={() => { setErr(""); setW({ ...w, step: w.step - 1 }); }}>Back</button>
-              <button type="button" className="btn" disabled={busy} onClick={next}>{busy ? "Creating…" : w.step === 4 ? "Create project" : "Continue"}</button>
+              <button type="button" className="btn" disabled={busy} onClick={next}>{busy ? (busyText || "Creating…") : w.step === 4 ? "Create project" : "Continue"}</button>
             </footer>
           </div>
         </div>

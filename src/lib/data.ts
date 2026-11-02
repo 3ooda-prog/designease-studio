@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
 export type Phase = { n: string; d: string };
@@ -9,6 +10,7 @@ export type Project = {
 export type Need = { id: string; title: string; detail: string | null; waiting: boolean };
 
 export async function loadStudio() {
+  await connection(); // the greeting and date depend on the time of the request
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   const [{ data: profile }, { data: cfg }, { data: projects }, { data: needs }] = await Promise.all([

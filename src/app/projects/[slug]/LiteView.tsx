@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 type Phase = { n: string; d: string };
 type Stage = { name: string };
-type Doc = { p: number; t: string; ref: string; status?: string };
+type Doc = { p: number; t: string; ref: string; status?: string; id?: string };
 type Props = {
   project: { name: string; place: string | null; landClass: string | null; phase: number; stageNow: number; isSample: boolean; mode: string; note3d: string | null };
   site: Record<string, unknown> | null; stages: Stage[]; phases: Phase[]; docs: Doc[];
@@ -61,7 +61,10 @@ export default function LiteView({ project: p, site, stages, phases, docs }: Pro
           <div className="pp-head"><div><span className={`pstate ${cls(view)}`}>{state}</span><h3>{view}. {phases[view]?.n}</h3><p>{phases[view]?.d}</p></div></div>
           <ul className="pp-docs">{ds.length ? ds.map((d, i) => {
             const st = LST[d.status ?? "pending"] ?? LST.pending;
-            return <li className="doc" key={i}><div className="drow"><span className="dic" aria-hidden="true">{d.status === "have" ? "PDF" : ""}</span><span className="dtx"><b>{d.t}</b><small>{d.ref}</small></span><span className={`dsrc ${st[1]}`}>{st[0]}</span></div></li>;
+            const body = <><span className="dic" aria-hidden="true">{d.status === "have" ? "PDF" : ""}</span><span className="dtx"><b>{d.t}</b><small>{d.ref}{d.id ? " · Open" : ""}</small></span><span className={`dsrc ${st[1]}`}>{st[0]}</span></>;
+            return <li className="doc" key={i}>{d.id
+              ? <a className="drow" href={`/api/documents/${d.id}`} target="_blank" rel="noopener" style={{ textDecoration: "none", color: "inherit" }}>{body}</a>
+              : <div className="drow">{body}</div>}</li>;
           }) : <li className="dmeta">No documents for this phase.</li>}</ul>
         </div>
         <div className="ppanel lfin"><h3>Finishes</h3><p>{fin}</p></div>

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { colourFamily } from "@/lib/ingest";
 import { borrowFrom, type Variant } from "@/lib/variants";
@@ -43,6 +44,7 @@ export async function loadSheets(slug: string) {
 }
 
 export async function loadProject(slug: string) {
+  await connection(); // the week counter reads today's date, so this page renders per request
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   const { data: project } = await supabase.from("projects")
@@ -52,7 +54,7 @@ export async function loadProject(slug: string) {
 
   const [{ data: cfg }, { data: docs }, { data: products }, { data: sels }, { data: miles }, { data: profile }] = await Promise.all([
     supabase.from("app_config").select("key, value").in("key", ["stages", "phases"]),
-    supabase.from("documents").select("phase, title, ref, src, meta, facts, has_sheets, action, status, need_key").eq("project_id", project.id).order("created_at"),
+    supabase.from("documents").select("id, phase, title, ref, src, meta, facts, has_sheets, action, status, need_key, storage_path").eq("project_id", project.id).order("created_at"),
     supabase.from("products").select("id, serial_id, name, category, material_type, colour_family, country_of_origin, origin, finish, thickness_mm, size_options, price, price_status, uses, anti_slip, images, variants, render").eq("is_published", true).order("serial_id"),
     supabase.from("selections").select("zone_id, surface, value").eq("project_id", project.id),
     supabase.from("milestones").select("stage, name, amount_bhd, status, note").eq("project_id", project.id).order("stage"),
@@ -107,7 +109,7 @@ export async function buildProjectData({ user, project, cfg, docs, products, sel
       stages: config.stages ?? [], phases: config.phases ?? [], paints, cat, plan, planCenter, weekLine, sheets, choices,
       waste: Number(project.waste ?? 0.1),
       site: { ...(project.site as object), name: project.name, stageNow: project.stage_now, phase: project.phase },
-      docs: (docs ?? []).map((d) => ({ p: d.phase, t: d.title, ref: d.ref ?? "", src: d.src ?? (d.status === "have" ? "upload" : "pending"), meta: d.meta ?? undefined, facts: d.facts ?? undefined, sheets: d.has_sheets || undefined, action: d.action ?? undefined, status: d.status })),
+      docs: (docs ?? []).map((d) => ({ p: d.phase, t: d.title, ref: d.ref ?? "", src: d.src ?? (d.status === "have" ? "upload" : "pending"), meta: d.meta ?? undefined, facts: d.facts ?? undefined, sheets: d.has_sheets || undefined, action: d.action ?? undefined, status: d.status, id: d.storage_path ? d.id : undefined })),
     },
     markup: { name: project.name, statusHTML },
     productIds,

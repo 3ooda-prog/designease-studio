@@ -18,7 +18,7 @@ function download(file: File) {
 
 // Drop a supplier PDF: pages are read here in the browser, Claude names the products and picks each one's
 // pictures, then the bulk-upload CSV and image zip are built for download or straight into the upload form.
-export default function PdfReader({ onUse }: { onUse: (r: Result) => void }) {
+export default function PdfReader({ onUse, endpoint = "/api/catalogue/parse" }: { onUse: (r: Result) => void; endpoint?: string }) {
   const [step, setStep] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -50,7 +50,7 @@ export default function PdfReader({ onUse }: { onUse: (r: Result) => void }) {
           catalogue: [meta.brand, meta.collection, meta.year].filter(Boolean).join(" "), known: [...byName.keys()].slice(0, 200),
           pages: batch.map((p) => ({ page: p.page, jpeg: p.jpeg, text: p.text, pictures: p.pictures.map((x) => ({ id: x.id, w: Math.round(x.box[2] - x.box[0]), h: Math.round(x.box[3] - x.box[1]) })) })),
         });
-        const r = await fetch("/api/catalogue/parse", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+        const r = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body });
         const j = await r.json().catch(() => ({ error: `Server error ${r.status}` }));
         if (!r.ok) throw new Error(j.error ?? `Server error ${r.status}`);
         lib.mergeFound(byName, j.products as FoundProduct[]);
@@ -62,6 +62,16 @@ export default function PdfReader({ onUse }: { onUse: (r: Result) => void }) {
       const found = [...byName.values()];
       if (!found.length) throw new Error("No products were found in this PDF.");
 
+      // final pass: descriptions from all pages together, and only the notes that still apply
+      setStep("Claude is writing the final descriptions…");
+      const fr = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "finalise", products: found, notes, catalogue: [meta.brand, meta.collection, meta.year].filter(Boolean).join(" ") }) });
+      if (fr.ok) {
+        const fin = await fr.json() as { products: { name: string; description: string }[]; notes: string[] };
+        fin.products.forEach((d) => { const p = byName.get(d.name.trim().toLowerCase()); if (p && d.description) p.description = d.description; });
+        notes.length = 0; notes.push(...fin.notes);
+      }
+
       // drop picture numbers that don't exist, then cut every picture a product or colour uses
       const ok = (x: number) => (pictures.has(x) ? x : -1);
       found.forEach((p) => {
@@ -71,7 +81,7 @@ export default function PdfReader({ onUse }: { onUse: (r: Result) => void }) {
       const faceIds = found.flatMap((p) => p.variants.map((v) => v.face)).filter((x) => x > 0);
       const wanted = [...new Set(found.flatMap((p) => [...p.rooms, ...p.variants.flatMap((v) => [v.face, v.sample, ...v.rooms])]).filter((x) => x > 0))].map((x) => pictures.get(x)!);
       setStep("Cutting product images at full resolution…");
-      const crops = await lib.cropPictures(pdf, wanted, new Set<number>(), (d, t) => setStep(`Cutting images: page ${d} of ${t}…`));
+      const crops = await lib.cropPictures(pdf, wanted, new Set(faceIds), (d, t) => setStep(`Cutting images: page ${d} of ${t}…`));
 
       // serial IDs continue from the last TIL number already in the marketplace
       const { data: serials } = await createClient().from("products").select("serial_id").like("serial_id", "TIL-%");
@@ -101,8 +111,8 @@ export default function PdfReader({ onUse }: { onUse: (r: Result) => void }) {
       <div className="adm-form">
         <label className="fld"><span>Brand</span><input name="brand" placeholder="As printed, e.g. RAK Ceramics" /></label>
         <label className="fld"><span>Collection</span><input name="collection" placeholder="e.g. Maximus" /></label>
-        <label className="fld"><span>Year</span><input name="year" inputMode="numeric" defaultValue={new Date().getFullYear()} /></label>
-        <label className="drop full"><input type="file" name="pdf" accept="application/pdf,.pdf" required /><b>Catalogue PDF</b><span>Read in your browser; only page images and text are sent to Claude.</span></label>
+        <label className="fld"><span>Year</span><input name="year" inputMode="numeric" placeholder="This year if blank" /></label>
+        <label className="drop full"><input type="file" name="pdf" accept="application/pdf,.pdf" required /><b>Catalogue PDF</b><span>Read in your browser; only page images and text are sent to Claude. Keep this tab open in front while it reads.</span></label>
       </div>
       {err && <p className="auth-msg err" role="alert">{err}</p>}
       <div className="adm-bar" style={{ marginTop: 14 }}>
