@@ -4,3 +4,8 @@
 
 [build.environment]
   NODE_VERSION = "22"
+
+# The Next.js runtime turns server pages, route handlers and the proxy into Netlify functions.
+# It installs itself when a Git repo is linked; declaring it makes uploads from the CLI get it too.
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
