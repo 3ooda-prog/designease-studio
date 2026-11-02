@@ -21,11 +21,20 @@ export async function uploadAndRead(projectId: string, phase: number, file: File
 }
 
 export async function readUploaded(documentId: string, onState: (s: Item["state"], note: string) => void) {
-  onState("reading", "Claude is reading it…");
-  const r = await fetch(`/api/documents/${documentId}/read`, { method: "POST" });
-  const j = await r.json().catch(() => ({ ok: false, error: `Server error ${r.status}` }));
-  if (j.ok) onState("done", `Filed as ${j.title}${j.filled?.length ? `; filled ${j.filled.map((f: string) => f.replace("_", " ")).join(", ")}` : ""}`);
-  else onState("error", `Saved, but not read: ${j.error}`);
+  // large documents come back in parts; read each in turn, merging as they arrive
+  const filled = new Set<string>();
+  let title = "";
+  for (let part = 0; part < 12; part++) {
+    onState("reading", part ? `Claude is reading part ${part + 1}…` : "Claude is reading it…");
+    const r = await fetch(`/api/documents/${documentId}/read?part=${part}`, { method: "POST" });
+    const j = await r.json().catch(() => ({ ok: false, error: r.status === 504 || r.status === 502 ? "The read took longer than the server allows. Try again; large documents are read in parts." : `Server error ${r.status}` }));
+    if (!j.ok) { onState("error", `${title ? `Read in part (filed as ${title}). ` : "Saved, but not read: "}${j.error}`); return; }
+    title = j.title || title;
+    (j.filled ?? []).forEach((f: string) => filled.add(f.replace("_", " ")));
+    if (j.done) break;
+    onState("reading", `Read part ${part + 1} of ${j.parts}…`);
+  }
+  onState("done", `Filed as ${title}${filled.size ? `; filled ${[...filled].join(", ")}` : ""}`);
 }
 
 export default function DocumentsDrop({ projectId, phase, unread = [] }: { projectId: string; phase: number; unread?: string[] }) {

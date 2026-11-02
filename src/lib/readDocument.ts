@@ -34,26 +34,55 @@ type Read = {
   levels: { bases: number[]; heights: number[] };
 };
 
-const MAX_INLINE = 10 * 1048576;
+// Large documents are read in small parts so each request stays under the AI gateway's per-request limit and the
+// host's 60-second function limit. Only the pages that matter are read: page 1 (cover, title block) plus pages whose
+// text mentions the plot, zoning, levels or permits.
+const SMALL = 3 * 1048576, PAGES_PER_PART = 2, MAX_PAGES = 6;
+const KEYWORDS = /site plan|location|plot|parcel|block|road|setback|boundary|survey|area|zone|zoning|level|elevation|section|ffl|permit|benayat|owner|deed|built.?up|storey|floor plan|title/gi;
 
-// Copies leading pages into a new PDF until it nears MAX_INLINE.
-async function firstPages(bytes: Buffer) {
+async function pageTexts(bytes: Buffer): Promise<string[] | null> {
+  try {
+    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes), useSystemFonts: false, disableFontFace: true }).promise;
+    const out: string[] = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const tc = await (await doc.getPage(n)).getTextContent();
+      out.push(tc.items.map((i) => ("str" in i ? i.str : "")).join(" "));
+    }
+    return out;
+  } catch { return null; }
+}
+
+// Which pages to read, grouped into parts. Small documents are one part, read whole.
+export async function planParts(bytes: Buffer): Promise<{ total: number; parts: number[][] }> {
   const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
   const total = src.getPageCount();
-  let n = Math.max(1, Math.min(total, Math.floor((total * MAX_INLINE * 0.9) / bytes.length)));
-  for (;;) {
-    const out = await PDFDocument.create();
-    (await out.copyPages(src, [...Array(n).keys()])).forEach((p) => out.addPage(p));
-    const saved = Buffer.from(await out.save());
-    if (saved.length <= MAX_INLINE || n === 1) return { bytes: saved, pages: n, total };
-    n = Math.max(1, Math.floor(n * 0.7));
-  }
+  if (bytes.length <= SMALL && total <= PAGES_PER_PART * 2) return { total, parts: [[...Array(total).keys()]] };
+  const texts = await pageTexts(bytes);
+  let pages: number[];
+  if (texts) {
+    const score = texts.map((s, i) => ({ i, s: (s.match(KEYWORDS) ?? []).length }));
+    pages = [0, ...score.filter((x) => x.i > 0 && x.s > 0).sort((a, b) => b.s - a.s).map((x) => x.i)].slice(0, MAX_PAGES).sort((a, b) => a - b);
+    if (pages.length < 3) pages = [...new Set([...pages, 1, 2, 3].filter((i) => i < total))].slice(0, MAX_PAGES).sort((a, b) => a - b);
+  } else pages = [...Array(Math.min(total, 4)).keys()];
+  const parts: number[][] = [];
+  for (let i = 0; i < pages.length; i += PAGES_PER_PART) parts.push(pages.slice(i, i + PAGES_PER_PART));
+  return { total, parts };
 }
+
+async function extractPages(bytes: Buffer, pages: number[]) {
+  const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+  const out = await PDFDocument.create();
+  (await out.copyPages(src, pages)).forEach((p) => out.addPage(p));
+  return Buffer.from(await out.save());
+}
+
+const tooBig = (e: unknown) => /input_tokens_exceeded|request size exceeds|too large|413/i.test(e instanceof Error ? e.message : String(e));
 
 const PLACEHOLDER = /^(from the benayat file|zoning to confirm|location to add)/i;
 const empty = (v: unknown) => v == null || v === "" || (typeof v === "string" && PLACEHOLDER.test(v));
 
-export async function readDocument(supabase: SupabaseClient, documentId: string) {
+export async function readDocument(supabase: SupabaseClient, documentId: string, part = 0) {
   const { data: doc } = await supabase.from("documents").select("id, project_id, title, storage_path, need_key").eq("id", documentId).maybeSingle();
   if (!doc?.storage_path) return { ok: false, error: "No file to read." };
   const name = doc.storage_path.split("/").pop() ?? "";
@@ -66,45 +95,62 @@ export async function readDocument(supabase: SupabaseClient, documentId: string)
   const { data: blob, error: de } = await supabase.storage.from("documents").download(doc.storage_path);
   if (de || !blob) return { ok: false, error: de?.message ?? "Couldn't fetch the file." };
   const client = new Anthropic();
-  let read: Read;
-  let partial = "";
-  try {
-    // Big drawing sets are trimmed to their first pages: the cover, site plan and title blocks carry the key facts,
-    // and a normal-sized request works everywhere (the host's AI gateway doesn't accept file uploads).
-    let bytes = Buffer.from(await blob.arrayBuffer());
-    if (media === "application/pdf" && bytes.length > MAX_INLINE) {
-      const trimmed = await firstPages(bytes);
-      partial = `Read the first ${trimmed.pages} of ${trimmed.total} pages (the file is ${Math.round(bytes.length / 1048576)} MB).`;
-      bytes = trimmed.bytes;
-    }
-    const data = bytes.toString("base64");
-    const file: Anthropic.Beta.BetaContentBlockParam = media === "application/pdf"
-      ? { type: "document", source: { type: "base64", media_type: "application/pdf", data } }
-      : { type: "image", source: { type: "base64", media_type: media as "image/png" | "image/jpeg" | "image/webp", data } };
+  const bytes = Buffer.from(await blob.arrayBuffer());
+  const ask = async (content: Anthropic.Beta.BetaContentBlockParam): Promise<Read> => {
     const msg = await client.beta.messages.stream({
       model: "claude-opus-5-5", max_tokens: 16000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
       output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
-      system: SYSTEM, messages: [{ role: "user", content: [file, { type: "text", text: `File name: ${name}. Read this project document.` }] }],
+      system: SYSTEM, messages: [{ role: "user", content: [content, { type: "text", text: `File name: ${name}. Read this project document.` }] }],
     }).finalMessage();
     if (msg.stop_reason !== "end_turn") throw new Error(`Claude stopped early (${msg.stop_reason}).`);
-    read = JSON.parse(msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join(""));
+    return JSON.parse(msg.content.flatMap((x) => (x.type === "text" ? [x.text] : [])).join(""));
+  };
+  const pdf = (buf: Buffer): Anthropic.Beta.BetaContentBlockParam => ({ type: "document", source: { type: "base64", media_type: "application/pdf", data: buf.toString("base64") } });
+
+  let read: Read, parts = 1, note = "";
+  try {
+    if (media !== "application/pdf") {
+      read = await ask({ type: "image", source: { type: "base64", media_type: media as "image/png" | "image/jpeg" | "image/webp", data: bytes.toString("base64") } });
+    } else {
+      const plan = await planParts(bytes);
+      parts = plan.parts.length;
+      const pages = plan.parts[Math.min(part, parts - 1)];
+      const whole = parts === 1 && pages.length === plan.total;
+      try {
+        read = await ask(pdf(whole ? bytes : await extractPages(bytes, pages)));
+      } catch (e) {
+        if (!tooBig(e) || pages.length === 1) throw e;
+        // still over the limit: read the part's pages one at a time and keep the first useful answer
+        read = await ask(pdf(await extractPages(bytes, [pages[0]])));
+        note = `Page ${pages[1] + 1} was too large to read and was skipped.`;
+      }
+      if (!whole) note = [`Read pages ${plan.parts.flat().map((p) => p + 1).join(", ")} of ${plan.total}, chosen for plot, zoning, levels and permit details.`, note].filter(Boolean).join(" ");
+    }
   } catch (e) {
-    const error = e instanceof Error ? e.message : String(e);
+    const raw = e instanceof Error ? e.message : String(e);
+    const error = tooBig(e) ? "Even a single page of this document is over the AI gateway's size limit for this account. Use your own Anthropic key in Netlify to lift it." : raw;
     await supabase.from("documents").update({ read_at: new Date().toISOString(), read_error: error }).eq("id", doc.id);
     return { ok: false, error };
   }
+  const last = part >= parts - 1;
 
-  // the document row: what it is, its phase, its facts
-  const type = read.doc_type === "other" ? doc.need_key : read.doc_type;
+  // the document row: what it is, its phase, its facts (later parts add facts and fill gaps)
+  const { data: prev } = await supabase.from("documents").select("extracted, facts").eq("id", doc.id).single();
+  const first = part === 0 || !prev?.extracted;
+  const prior = (prev?.extracted ?? null) as Read | null;
+  const type = first ? (read.doc_type === "other" ? doc.need_key : read.doc_type) : (prior?.doc_type === "other" ? doc.need_key : prior?.doc_type ?? doc.need_key);
+  const facts = [...((first ? [] : prev?.facts ?? []) as string[][]), ...read.facts.map((x) => [x.label, x.value])]
+    .filter((x, i, all) => all.findIndex((y) => y[0].toLowerCase() === x[0].toLowerCase()) === i).slice(0, 12);
   await supabase.from("documents").update({
-    title: read.title || doc.title, ref: read.summary || name, need_key: type, phase: type && PHASE_OF[type] != null ? PHASE_OF[type] : undefined,
-    facts: read.facts.length ? read.facts.map((f) => [f.label, f.value]) : null, status: "have", src: "upload",
-    extracted: read, read_at: new Date().toISOString(), read_error: partial || null,
+    ...(first ? { title: read.title || doc.title, ref: read.summary || name, need_key: type, phase: type && PHASE_OF[type] != null ? PHASE_OF[type] : undefined } : {}),
+    facts: facts.length ? facts : null, status: "have", src: "upload",
+    extracted: first ? read : { ...prior, ...read, title: prior?.title || read.title, doc_type: prior?.doc_type ?? read.doc_type },
+    read_at: last ? new Date().toISOString() : null, read_error: note || null,
   }).eq("id", doc.id);
 
   // the project: fill only what is still empty
   const { data: project } = await supabase.from("projects").select("id, parcel, block, area, place, land_class, plot_area, site, model_mode").eq("id", doc.project_id).single();
-  if (!project) return { ok: true, title: read.title, type, filled: [] as string[] };
+  if (!project) return { ok: true, title: read.title, type, filled: [] as string[], part, parts, done: last };
   const patch: Record<string, unknown> = {};
   const r = read.project;
   if (r.parcel && empty(project.parcel)) patch.parcel = r.parcel;
@@ -131,5 +177,5 @@ export async function readDocument(supabase: SupabaseClient, documentId: string)
   if (Object.keys(patch).length) await supabase.from("projects").update(patch).eq("id", project.id);
   for (const l of layers) await supabase.from("project_layers").upsert({ project_id: project.id, ...l, updated_at: new Date().toISOString() }, { onConflict: "project_id,layer" });
 
-  return { ok: true, title: read.title, type, filled: Object.keys(patch) };
+  return { ok: true, title: read.title || prior?.title, type, filled: Object.keys(patch), part, parts, done: last };
 }

@@ -55,6 +55,11 @@ export default function PdfReader({ onUse, endpoint = "/api/catalogue/parse" }: 
         });
         const r = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body });
         const j = await r.json().catch(() => ({ error: `Server error ${r.status}` }));
+        // over the AI gateway's per-request size: read the batch one page at a time instead
+        if (!r.ok && batch.length > 1 && /input_tokens_exceeded|size exceeds|too large/i.test(j.error ?? "")) {
+          for (const one of batch) await ask([one]);
+          return;
+        }
         if (!r.ok) throw new Error(j.error ?? `Server error ${r.status}`);
         lib.mergeFound(byName, j.products as FoundProduct[]);
         for (const p of j.products as FoundProduct[]) { const k = p.name.trim().toLowerCase(); pagesOf.set(k, new Set([...(pagesOf.get(k) ?? []), ...batch.map((b) => b.page)])); }

@@ -23,6 +23,7 @@ export const openPdf = async (file: File) => pdfjs.getDocument({
 
 const MIN_PT = 60;      // ignore logos and icons smaller than this (PDF points)
 const THUMB_W = 1100;   // width of the page image sent to Claude
+const SCENE_W = 640;    // photo-only pages: enough to recognise a room scene
 
 // Walk the drawing operators, keeping the current transform, and record the box of every image drawn.
 async function pictureBoxes(page: Awaited<ReturnType<Pdf["getPage"]>>) {
@@ -66,8 +67,12 @@ async function render(pdf: Pdf, n: number, scale: number) {
 export async function readPage(pdf: Pdf, n: number, nextId: () => number): Promise<PageInfo> {
   const page = await pdf.getPage(n);
   const vp1 = page.getViewport({ scale: 1 });
-  const scale = THUMB_W / vp1.width;
-  const [{ canvas }, boxes, text] = await Promise.all([render(pdf, n, scale), pictureBoxes(page), page.getTextContent()]);
+  const [boxes, text] = await Promise.all([pictureBoxes(page), page.getTextContent()]);
+  const str = text.items.map((it) => ("str" in it ? it.str : "")).join(" ").replace(/\s+/g, " ").trim();
+  // a lifestyle page (one big photo, almost no text) only needs to be recognised, so it is sent smaller
+  const big = boxes.some((b) => (b.box[2] - b.box[0]) * (b.box[3] - b.box[1]) > vp1.width * vp1.height * 0.55);
+  const scale = (str.length < 80 && big ? SCENE_W : THUMB_W) / vp1.width;
+  const { canvas } = await render(pdf, n, scale);
   const ctx = canvas.getContext("2d")!;
   const pictures: Picture[] = boxes.map((b) => ({ id: nextId(), page: n, ...b }));
   ctx.lineWidth = 3; ctx.font = "bold 26px sans-serif"; ctx.textBaseline = "top";
@@ -83,7 +88,6 @@ export async function readPage(pdf: Pdf, n: number, nextId: () => number): Promi
     ctx.fillStyle = "#E3262E"; ctx.fillRect(x0 + 2, ly, w, 32); ctx.fillStyle = "#FFFFFF"; ctx.fillText(label, x0 + 8, ly + 3);
   });
   const jpeg = canvas.toDataURL("image/jpeg", 0.72).split(",")[1];
-  const str = text.items.map((it) => ("str" in it ? it.str : "")).join(" ").replace(/\s+/g, " ").trim();
   return { page: n, text: str, jpeg, pictures };
 }
 
