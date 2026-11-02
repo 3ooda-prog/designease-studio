@@ -7,7 +7,7 @@ import { projectMarkup } from "@/engine/projectMarkup";
 type Props = {
   projectId: string;
   engine: Record<string, unknown>;
-  markup: { name: string; statusHTML: string };
+  markup: { name: string; statusHTML: string; floorsHTML: string };
   productIds: Record<string, string>;
 };
 

@@ -742,3 +742,6 @@ p{margin:0}
   .mpair{grid-template-columns:minmax(0,1fr);gap:6px}.mpair em{text-align:center}
   .mreview li,.mspend li{flex-direction:column;align-items:flex-start}
 }
+
+/* a one-storey project has no floor toggle */
+#floors:empty { display: none; }

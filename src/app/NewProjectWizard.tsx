@@ -12,6 +12,9 @@ type DocState = "have" | "later";
 
 const WSTEPS = ["Client and project", "Where it is now", "Documents", "3D readiness", "Review"];
 const TYPES = ["Villa", "Townhouse", "Apartment fit-out", "Commercial"];
+// the kind of work decides which documents are asked for, what Claude looks for and which 3D views open
+const SCOPES = [["build", "New build"], ["renovation", "Renovation"], ["interior", "Interior fit-out"]] as const;
+const scopeFor = (type: string) => (/fit-out|commercial/i.test(type) ? "interior" : "build");
 // file names are sorted into the document list the same way the prototype did
 const RULES: [string, RegExp][] = [["deed", /deed|title/i], ["survey", /survey|cadast/i], ["oid", /\bid\b|cpr|passport|\bcr\b/i], ["brief", /brief|mood/i], ["concept", /concept/i],
   ["cad", /\.(dwg|dxf|ifc)$/i], ["struct", /struct/i], ["arch", /drawing|arch|plan|elevation/i], ["benayat", /benayat|application/i], ["permit", /permit/i],
@@ -19,7 +22,7 @@ const RULES: [string, RegExp][] = [["deed", /deed|title/i], ["survey", /survey|c
 // URL name for a project: readable, with a short random tail so two "Riffa villa" projects never collide
 const makeSlug = (name: string) =>
   `${name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project"}-${Math.random().toString(36).slice(2, 6)}`;
-const blank = { step: 0, client: "", contact: "", name: "", type: "Villa", area: "", block: "", plotArea: "", phase: 0 };
+const blank = { step: 0, client: "", contact: "", name: "", type: "Villa", scope: "build", maps: "", area: "", block: "", plotArea: "", phase: 0 };
 
 // The prototype's "New project" dialog, saving to Supabase. Opens from any button marked data-new.
 export default function NewProjectWizard({ phases, needs, studioId }: { phases: Phase[]; needs: Need[]; studioId: string | null }) {
@@ -54,7 +57,8 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
     ["Windows and doors", floors ? (cad ? "Exact from CAD" : "Read from the elevations") : "Drawn as solid walls until drawings arrive", floors],
     ["Landscape", "You add it in the design editor", true]];
   const mode = plot && floors ? "Full model" : plot ? "Land only" : "Estimated plot";
-  const set = (k: keyof typeof blank) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setW({ ...w, [k]: e.target.value });
+  const set = (k: keyof typeof blank) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+    setW({ ...w, [k]: e.target.value, ...(k === "type" ? { scope: scopeFor(e.target.value) } : {}) });
 
   // Every file is kept and shown; its document type is guessed from the name and can be changed.
   function addPack(list: FileList | null) {
@@ -86,7 +90,7 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
       const slug = makeSlug(w.name);
       const place = [w.area, w.block && `block ${w.block}`].filter(Boolean).join(", ") || null;
       const { data: p, error: pe } = await supabase.from("projects").insert({
-        studio_id: studioId, slug, name: w.name, client_id, building_type: w.type, area: w.area || null, block: w.block || null, place,
+        studio_id: studioId, slug, name: w.name, client_id, building_type: w.type, scope: w.scope, maps_url: w.maps.trim() || null, area: w.area || null, block: w.block || null, place,
         land_class: "From the Benayat file", plot_area: Number(w.plotArea) > 0 ? Number(w.plotArea) : null, phase: w.phase, stage_now: 0, model_mode: mode, model_published: false,
       }).select("id").single();
       if (pe) throw pe;
@@ -129,6 +133,11 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
       setToast(`Created ${w.name}${files.length ? ` with ${files.length} document${files.length > 1 ? "s" : ""} uploaded` : ""}. It opens at phase ${w.phase}, ${(phases[w.phase]?.n ?? "").toLowerCase()}.`);
       setTimeout(() => setToast(""), 4200);
       router.refresh();
+      // the maps link becomes the area model and site analysis in the background
+      if (w.maps.trim()) (async () => {
+        const loc = await fetch("/api/location", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: w.maps.trim() }) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+        if (loc) await fetch(`/api/projects/${p.id}/area`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ location: loc }) }).catch(() => null);
+      })();
       // Claude reads each uploaded file in the background and fills the project from it
       if (toRead.length) {
         setToast(`Created ${w.name}. Claude is reading ${toRead.length} document${toRead.length > 1 ? "s" : ""} to fill in the plot and permit details…`);
@@ -164,6 +173,8 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
                   <label className="fld"><span>Phone or email</span><input value={w.contact} onChange={set("contact")} autoComplete="email" /></label>
                   <label className="fld"><span>Project name</span><input value={w.name} onChange={set("name")} placeholder="e.g. Riffa townhouse" /></label>
                   <label className="fld"><span>Building type</span><select value={w.type} onChange={set("type")}>{TYPES.map((t) => <option key={t}>{t}</option>)}</select></label>
+                  <label className="fld"><span>Work</span><select value={w.scope} onChange={set("scope")}>{SCOPES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+                  <label className="fld full"><span>Google Maps link</span><input value={w.maps} onChange={set("maps")} inputMode="url" placeholder="Paste the site's location, for the area view and site analysis" /></label>
                   <label className="fld"><span>Area</span><input value={w.area} onChange={set("area")} placeholder="e.g. Riffa" /></label>
                   <label className="fld"><span>Block</span><input value={w.block} onChange={set("block")} inputMode="numeric" placeholder="e.g. 909" /></label>
                   <label className="fld"><span>Plot area (m²)</span><input value={w.plotArea} onChange={set("plotArea")} inputMode="decimal" placeholder="From the title deed, if known" /></label>
@@ -224,7 +235,7 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
               {w.step === 4 && <>
                 <h3>Review</h3>
                 <dl className="rev">
-                  <dt>Project</dt><dd>{w.name}, {w.type.toLowerCase()}{w.area ? `, ${w.area}` : ""}{w.block ? ` block ${w.block}` : ""}</dd>
+                  <dt>Project</dt><dd>{w.name}, {w.type.toLowerCase()} ({SCOPES.find(([k]) => k === w.scope)?.[1].toLowerCase()}){w.area ? `, ${w.area}` : ""}{w.block ? ` block ${w.block}` : ""}</dd>
                   <dt>Client</dt><dd>{w.client || "Not added yet"}</dd>
                   <dt>Joins at</dt><dd>Phase {w.phase}, {phases[w.phase]?.n.toLowerCase()}</dd>
                   <dt>Client plan</dt><dd>{w.phase >= 6 ? "Pro, from today" : w.phase >= 5 ? "Designer plan, Pro offered at the construction gate" : "Designer plan"}</dd>

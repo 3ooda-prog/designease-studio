@@ -54,9 +54,7 @@ ${v.statusHTML}
         <p>Click a room on the plan. Suites list their areas, such as the bath and dress room, and each area its surfaces. Quantities come from the approved drawings.</p>
       </div>
       <div class="seg" role="group" aria-label="Floor" id="floors">
-        <button type="button" data-f="G" aria-pressed="true">Ground</button>
-        <button type="button" data-f="F" aria-pressed="false">First</button>
-        <button type="button" data-f="S" aria-pressed="false">Second</button>
+        ${v.floorsHTML}
       </div>
     </div>
 

@@ -1,0 +1,35 @@
+/* Area view: the block around a project, with the site analysis beside it */
+.area { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 0; background: var(--surface); border-bottom: 1px solid var(--line); }
+.area-stage, .area-empty { position: relative; height: min(72vh, 640px); min-height: 380px; overflow: hidden; grid-column: 1; grid-row: 1; }
+.area-stage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.area-empty { display: flex; flex-direction: column; justify-content: center; padding: 40px; gap: 10px; background: var(--sunk); }
+.area-empty h3 { font-size: 26px; }
+.area-empty p { color: var(--ink-2); max-width: 46ch; }
+.area-ui { grid-column: 1; grid-row: 1; align-self: end; position: relative; z-index: 2; padding: 14px; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.area-ui > * { pointer-events: auto; }
+.area-tools, .area-link { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 12px; padding: 8px; width: fit-content; max-width: 100%; }
+.area-link input { min-width: min(320px, 60vw); flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: var(--surface-2); color: var(--ink); font: inherit; font-size: 13px; }
+.area-hour { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
+.area-hour span { font-variant-numeric: tabular-nums; min-width: 40px; }
+.area-hour input { width: 140px; accent-color: var(--leather); }
+.area-busy { font-size: 13px; color: var(--ink-2); background: var(--surface); border-radius: 8px; padding: 6px 10px; width: fit-content; }
+.area-lab { position: absolute; left: 0; top: 0; pointer-events: none; white-space: nowrap; font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 5px; }
+.area-lab.road { color: var(--ink-2); background: color-mix(in srgb, var(--surface) 78%, transparent); }
+.area-lab.bld { color: var(--ink); background: color-mix(in srgb, var(--surface) 92%, transparent); font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+.area-north { position: absolute; right: 14px; top: 14px; width: 44px; height: 44px; border-radius: 50%; background: var(--surface); border: 1px solid var(--line); display: grid; place-items: center; color: var(--leather); }
+.area-north svg { width: 18px; height: 18px; margin-top: -6px; }
+.area-north b { position: absolute; bottom: 3px; font-size: 10px; color: var(--ink-2); }
+.area-notes { grid-column: 2; grid-row: 1; padding: 22px 22px 18px; border-left: 1px solid var(--line); overflow: auto; height: min(72vh, 640px); min-height: 380px; display: flex; flex-direction: column; gap: 14px; }
+.area-notes h3 { font-size: 20px; }
+.area-notes b { display: block; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 4px; }
+.area-notes p { font-size: 14px; color: var(--ink); line-height: 1.5; margin-bottom: 6px; }
+.area-notes small { color: var(--ink-3); font-size: 11px; margin-top: auto; }
+@media (max-width: 900px) {
+  .area { grid-template-columns: 1fr; }
+  .area-notes { grid-column: 1; grid-row: 2; border-left: 0; border-top: 1px solid var(--line); height: auto; min-height: 0; }
+  .area-stage, .area-empty { height: 62vh; }
+}
+.viewbar { border-bottom: 1px solid var(--line); background: var(--surface); }
+.viewbar .wrap { display: flex; align-items: center; gap: 14px; padding-block: 8px; flex-wrap: wrap; }
+.viewbar span { font-size: 13px; color: var(--ink-3); }
+.views[data-view="area"] > section.hero, .views[data-view="area"] #v-project > section.hero, .views[data-view="area"] .hero { display: none; }

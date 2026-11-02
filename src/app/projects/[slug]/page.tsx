@@ -8,6 +8,7 @@ import LiteView from "./LiteView";
 import DocumentsDrop from "@/components/DocumentsDrop";
 import AddDocumentsButton from "@/components/AddDocumentsButton";
 import DeleteProjectButton from "@/components/DeleteProjectButton";
+import ViewSwitch from "@/components/ViewSwitch";
 
 export default function Page({ params }: PageProps<"/projects/[slug]">) {
   return <Suspense fallback={<div className="wrap"><p className="empty">Loading…</p></div>}><Project params={params} /></Suspense>;
@@ -29,12 +30,14 @@ async function Project({ params }: { params: PageProps<"/projects/[slug]">["para
         <AddDocumentsButton />
         {data.hasPlan && <button type="button" className="btn sm" id="docsBtn">Documents</button>}
       </TopBar>
+      <ViewSwitch project={{ id: p.id, name: p.name, scope: p.scope, mapsUrl: p.maps_url, context: p.context }}>
       {data.hasPlan
         ? <><ProjectView projectId={p.id} engine={data.engine} markup={data.markup} productIds={data.productIds} /><div className="wrap" style={{ paddingBottom: 48 }}><DocumentsDrop projectId={p.id} phase={p.phase} unread={data.unreadDocs} /></div></>
         : <LiteView projectId={p.id} unread={data.unreadDocs}
             project={{ name: p.name, place: p.place, landClass: p.land_class, phase: p.phase, stageNow: p.stage_now, isSample: p.is_sample, mode: p.model_mode, note3d: p.note_3d }}
             site={data.hasSite ? data.engine.site : data.estimatedSite} stages={data.stages} phases={data.phases}
             docs={data.engine.docs} />}
+      </ViewSwitch>
       {data.profile?.role === "admin" && <div className="wrap" style={{ paddingBottom: 48, display: "flex", justifyContent: "flex-end" }}><DeleteProjectButton projectId={p.id} name={p.name} /></div>}
     </div>
   );

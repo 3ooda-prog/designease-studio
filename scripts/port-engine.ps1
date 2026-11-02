@@ -81,6 +81,9 @@ $p = Swap $p 'const PROJ=SITES[0];' 'const PROJ=D.site;'
 # uploaded documents open from the documents panel and the phase lists
 $p = Swap $p 'const open=d.facts||d.sheets||d.action;' 'const open=d.facts||d.sheets||d.action||d.url;'
 $p = Swap $p "const b=e.target.closest('[data-doc]');if(!b)return;const d=DOCS[+b.dataset.doc];" "const b=e.target.closest('[data-doc]');if(!b)return;const d=DOCS[+b.dataset.doc];if(d.url){window.open(d.url,'_blank','noopener');return;}"
+# floors come from the project's plan: a storey of only stairs still opens, and the instruction box knows mezzanines
+$p = Swap $p "const first=Object.values(ZONES).find(z=>z.floor===curFloor&&!['stair','lobby','entry'].includes(z.type));" "const first=Object.values(ZONES).find(z=>z.floor===curFloor&&!['stair','lobby','entry'].includes(z.type))??Object.values(ZONES).find(z=>z.floor===curFloor);"
+$p = Swap $p "const FLW=[[/\b(ground|downstairs)\b/,'G']," "const FLW=[[/\b(mezz?anine|mezz)\b/,'M'],[/\b(ground|downstairs)\b/,'G'],"
 $p = [regex]::Replace($p, '(?<![.\w])addEventListener\(', 'winOn(')
 $p = $p.Replace('document.addEventListener(', 'docOn(')
 # the prototype indents nothing; keep its lines as they are inside the mount function
@@ -126,6 +129,7 @@ if ($m.Contains('`') -or $m.Contains('${')) { throw 'Markup contains template sy
 $m = Swap $m 'aria-label="3D view of Saar Villa. Drag to turn it."' 'aria-label="3D view of ${e(v.name)}. Drag to turn it."'
 $m = [regex]::Replace($m, '(?s)<section class="status" aria-label="Project status">.*?</section>', '${v.statusHTML}')
 $m = Swap $m '<p>Al Janabiyah villa, grouped by phase</p>' '<p>${e(v.name)}, grouped by phase</p>'
+$m = [regex]::Replace($m, '(?s)(<div class="seg" role="group" aria-label="Floor" id="floors">\s*).*?(\s*</div>)', '$1$${v.floorsHTML}$2')
 $markupOut = @"
 // Project view markup, generated from the DesignEase migration prototype by scripts/port-engine.ps1.
 // The engine in project.js drives these elements by id, exactly as the prototype did.

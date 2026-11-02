@@ -455,7 +455,7 @@ function renderList(){
   document.getElementById('hint').hidden=all+feats>0;
 }
 function renderAll(){setFloor(ZONES[sel.zone].floor===curFloor?curFloor:ZONES[sel.zone].floor);if(plan)plan.apply();renderPanel();renderList();renderPills();}
-document.getElementById('floors').addEventListener('click',e=>{const b=e.target.closest('button[data-f]');if(!b)return;curFloor=b.dataset.f;const first=Object.values(ZONES).find(z=>z.floor===curFloor&&!['stair','lobby','entry'].includes(z.type));sel.zone=first.id;sel.surf='floor';renderAll();});
+document.getElementById('floors').addEventListener('click',e=>{const b=e.target.closest('button[data-f]');if(!b)return;curFloor=b.dataset.f;const first=Object.values(ZONES).find(z=>z.floor===curFloor&&!['stair','lobby','entry'].includes(z.type))??Object.values(ZONES).find(z=>z.floor===curFloor);sel.zone=first.id;sel.surf='floor';renderAll();});
 document.getElementById('zones').addEventListener('click',e=>{const b=e.target.closest('[data-z]');if(b){sel.zone=b.dataset.z;sel.surf='floor';renderAll();}});
 document.getElementById('surfaces').addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(b){sel.surf=b.dataset.s;renderAll();}});
 /* ---- catalogue: colour and material up front, the rest under advanced filters ---- */
@@ -536,7 +536,7 @@ const TYPEW=[[/\b(lobby|lobbies|halls?|hallways?|corridors?|landings?)\b/,['lobb
   [/\b(stores?|storage)\b/,['store']],[/\bgarages?\b/,['garage']],[/\bstair(s|case|cases)?\b/,['stair']],[/\b(terraces?|balcon(y|ies)|outdoors?|outside)\b/,['terrace','balcony']],
   [/\bcoffee\b/,['coffee']],[/\bwet (rooms?|areas?)\b/,['bath','wc','laundry']]];
 const ALLW=/\b(all rooms|every room|everywhere|whole house|entire house|all indoor|every area|all areas|throughout)\b/;
-const FLW=[[/\b(ground|downstairs)\b/,'G'],[/\bfirst\b/,'F'],[/\b(second|top floor|upstairs)\b/,'S']];
+const FLW=[[/\b(mezz?anine|mezz)\b/,'M'],[/\b(ground|downstairs)\b/,'G'],[/\bfirst\b/,'F'],[/\b(second|top floor|upstairs)\b/,'S']];
 const COLW={white:'Warm white',ivory:'Warm white',cream:'Warm white',beige:'Sand dune',sand:'Sand dune',grey:'Stone grey',gray:'Stone grey',blue:'Night blue',navy:'Night blue',green:'Sage',
   clay:'Clay',sage:'Sage',terracotta:'Terracotta',olive:'Olive'};
 const STOP=new Set('the and all with for floor floors flooring wall walls paint painted painting colour color make set use put tile tiles room rooms every each area areas into them their this that please feature cladding clad accent tiled backsplash splashback finish finishes'.split(' '));

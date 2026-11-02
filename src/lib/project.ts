@@ -57,7 +57,7 @@ export async function loadProject(slug: string) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   const { data: project } = await supabase.from("projects")
-    .select("id, slug, code, name, place, parcel, land_class, plot_area, phase, stage_now, is_sample, model_mode, site, plan, note_3d, waste, built_pct, audits_done, audits_quota, start_date, duration_weeks, clients(name)")
+    .select("id, slug, code, name, place, parcel, land_class, plot_area, phase, stage_now, is_sample, model_mode, site, plan, note_3d, waste, built_pct, audits_done, audits_quota, start_date, duration_weeks, scope, maps_url, location, context, clients(name)")
     .eq("slug", slug).maybeSingle();
   if (!project) return null;
 
@@ -73,6 +73,14 @@ export async function loadProject(slug: string) {
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+// One button per storey of this project, lowest first, named as drawn ("Ground", "Mezzanine"); none for one storey.
+function floorButtons(plan: Record<string, { name?: string; level?: string; rooms: Room[] }>) {
+  const lv = (s?: string) => parseFloat((s ?? "").replace(/[^\d.+-]/g, "")) || 0;
+  const fl = Object.entries(plan).filter(([, f]) => f.rooms?.length).sort((a, b) => lv(a[1].level) - lv(b[1].level));
+  if (fl.length < 2) return "";
+  return fl.map(([k, f], i) => `<button type="button" data-f="${esc(k)}" aria-pressed="${i === 0}">${esc((f.name ?? k).replace(/\s+floor$/i, ""))}</button>`).join("");
+}
+
 type Rows = { user: { email?: string } | null; project: any; cfg: any[] | null; docs: any[] | null; products: any[] | null; sels: any[] | null; miles: any[] | null; profile: any };
 
 export async function buildProjectData({ user, project, cfg, docs, products, sels, miles, profile }: Rows) {
@@ -120,7 +128,7 @@ export async function buildProjectData({ user, project, cfg, docs, products, sel
       site: { ...(project.site as object), name: project.name, stageNow: project.stage_now, phase: project.phase },
       docs: (docs ?? []).map((d) => ({ p: d.phase, t: d.title, ref: d.ref ?? "", src: d.src ?? (d.status === "have" ? "upload" : "pending"), meta: d.meta ?? undefined, facts: d.facts ?? undefined, sheets: d.has_sheets || undefined, action: d.action ?? undefined, status: d.status, id: d.storage_path ? d.id : undefined, url: d.storage_path ? `/api/documents/${d.id}` : undefined })),
     },
-    markup: { name: project.name, statusHTML },
+    markup: { name: project.name, statusHTML, floorsHTML: floorButtons(plan) },
     productIds,
     hasPlan: rooms.length > 0,
     hasSite: Array.isArray((project.site as { plot?: unknown[] })?.plot) && ((project.site as { plot: unknown[] }).plot.length > 2),
