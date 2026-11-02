@@ -5,7 +5,7 @@ import { useLoad } from "@/lib/useLoad";
 import { createClient } from "@/lib/supabase/client";
 import type { PriceStatus } from "@/lib/ingest";
 import { PRODUCT_FIELDS } from "@/lib/products";
-import { colours, primaryImage } from "@/lib/variants";
+import { colours, isCloseUp, primaryImage } from "@/lib/variants";
 import { ProductDialog, type MarketProduct } from "@/components/ProductView";
 
 type P = MarketProduct & { is_published: boolean; catalogues: { title: string } | null };
@@ -48,7 +48,7 @@ export default function ProductsPage() {
             <thead><tr><th></th><th>Product</th><th>Origin</th><th>Price (BHD)</th><th>Status</th><th>Marketplace</th></tr></thead>
             <tbody>{shown.map((p) => (
               <tr key={p.id}>
-                <td>{(() => { const img = primaryImage(colours(p.variants)[0], p.images); return img ? <img className="thumb" src={img} alt="" loading="lazy" /> : <span className="thumb" style={{ background: p.render?.base ?? p.render?.hex }} />; })()}</td>
+                <td>{(() => { const v0 = colours(p.variants)[0], img = primaryImage(v0, p.images.filter(isCloseUp)); return img && (v0?.face || v0?.sample || isCloseUp(img)) ? <img className="thumb" src={img} alt="" loading="lazy" /> : <span className="thumb" title="No close-up photo yet; the marketplace shows a drawn one" style={{ background: p.render?.base ?? p.render?.hex, outline: "1px dashed var(--line)" }} />; })()}</td>
                 <td>
                   <button type="button" className="linkb" style={{ fontWeight: 600, textAlign: "left" }} onClick={() => setOpen(p)}>{p.name}</button>
                   <small>{p.serial_id} · {[p.material_type, p.brand, p.catalogues?.title].filter(Boolean).join(" · ") || p.category}</small>

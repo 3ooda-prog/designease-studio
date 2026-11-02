@@ -3,7 +3,7 @@ import path from "node:path";
 import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { colourFamily } from "@/lib/ingest";
-import { borrowFrom, type Variant } from "@/lib/variants";
+import { borrowFrom, isCloseUp, type Variant } from "@/lib/variants";
 
 const FINISHES = ["Polished", "Glossy", "Honed", "Matte", "Textured"];
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -28,7 +28,7 @@ function catRows(p: Product) {
       FINISHES.includes(fin ?? "") ? fin : "Matte", p.thickness_mm?.[0] ?? 10, p.size_options?.[0] ?? "Size to confirm", r.tw ?? 0.6, r.th ?? 0.6,
       p.price ?? 0, r.kind ?? "plain", hex ?? r.base ?? "#BDB8B0", r.vein ?? 0, r.veinCol ?? "", p.uses ?? [], p.anti_slip ? 1 : 0, p.price_status, face, sample, tiles];
   const vs = (p.variants ?? []) as Variant[];
-  if (!vs.length) return [row(p.serial_id, p.name, null, p.images?.[0] ?? null, null, null)];
+  if (!vs.length) return [row(p.serial_id, p.name, null, p.images?.find(isCloseUp) ?? null, null, null)];
   return vs.map((v) => {
     const lend = borrowFrom(v, vs);
     const face = v.face ?? (lend && v.hex ? `${lend.face ?? lend.sample}#${v.hex}` : null);

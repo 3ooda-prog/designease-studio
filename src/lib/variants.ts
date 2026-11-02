@@ -60,3 +60,6 @@ export function tintImage(img: HTMLImageElement, hex: string): HTMLCanvasElement
   x.putImageData(d, 0, 0);
   return c;
 }
+
+// A catalogue crop of the tile itself (face or laid sample), as opposed to a room scene.
+export const isCloseUp = (url: string) => /-(face|sample)\b/i.test(url);

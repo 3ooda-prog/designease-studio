@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { borrowFrom, colours, primaryImage, sortVariants, tintImage, type Variant } from "@/lib/variants";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { borrowFrom, colours, isCloseUp, primaryImage, sortVariants, tintImage, type Variant } from "@/lib/variants";
+import { drawFace, hexFromName } from "@/lib/tileFace";
 import "./product.css";
 
 export type MarketProduct = {
@@ -16,10 +17,24 @@ const PRICE_LABEL = { confirmed: "Confirmed", estimated: "Estimated", tbc: "Pric
 export const PriceTag = ({ s }: { s: MarketProduct["price_status"] }) => <span className={`ptag ${s}`}>{PRICE_LABEL[s]}</span>;
 const priceText = (p: MarketProduct) => (p.price_status === "tbc" || p.price == null ? "Price to be confirmed" : `BD ${Number(p.price).toFixed(3)} per ${p.price_unit}`);
 
-// A variant's picture, or another colour's close-up recoloured to it when it has none (marked approximate).
+// The lead picture is always a close-up of the tile, so every card reads the same: the colour's own close-up or laid
+// sample, another colour's close-up recoloured (marked approximate), a close-up cropped from the catalogue, or a drawn
+// one from the product's pattern and colour. Room scenes only appear as extra pictures in the product view.
+
 function useVariantImage(p: MarketProduct, v: Variant | undefined) {
   const borrowed = v ? borrowFrom(v, p.variants) : null;
-  const src = borrowed ? (borrowed.face ?? borrowed.sample) : primaryImage(v, p.images);
+  const photo = borrowed ? (borrowed.face ?? borrowed.sample) : primaryImage(v, p.images.filter(isCloseUp));
+  const closeUp = photo && (borrowed || v?.face || v?.sample || isCloseUp(photo)) ? photo : null;
+  // drawn in the browser only (it needs a canvas); the server renders the empty frame
+  const client = useSyncExternalStore(noop, () => true, () => false);
+  const colour = v?.hex ?? p.render?.hex ?? p.render?.base ?? hexFromName(`${v?.colour ?? ""} ${p.name}`);
+  const drawn = useMemo(() => (client && !closeUp ? drawFace(p.render ?? {}, colour, p.serial_id || p.name) : null), [client, closeUp, colour, p.render, p.serial_id, p.name]);
+  const r = useTinted(v, borrowed, closeUp);
+  return closeUp ? r : { src: drawn, approximate: false, tiled: false, drawn: true };
+}
+const noop = () => () => {};
+
+function useTinted(v: Variant | undefined, borrowed: Variant | null, src: string | null) {
   // a laid sample is a repeating pattern: shown tiled it stays sharp however small the catalogue printed it
   const tiled = !!src && src === (borrowed ? (borrowed.face ? null : borrowed.sample) : (v?.face ? null : v?.sample));
   const [tinted, setTinted] = useState<{ key: string; url: string } | null>(null);
@@ -32,7 +47,7 @@ function useVariantImage(p: MarketProduct, v: Variant | undefined) {
     img.src = src;
     return () => { live = false; };
   }, [borrowed, src, v?.hex, key]);
-  return { src: borrowed && tinted?.key === key ? tinted.url : src, approximate: !!borrowed, tiled };
+  return { src: borrowed && tinted?.key === key ? tinted.url : src, approximate: !!borrowed, tiled, drawn: false };
 }
 
 const Picture = ({ src, tiled, alt }: { src: string; tiled: boolean; alt: string }) =>
@@ -46,12 +61,13 @@ export function ProductCard({ p, onOpen }: { p: MarketProduct; onOpen: (p: Marke
   const cs = colours(p.variants);
   const [sel, setSel] = useState(cs[0]?.key);
   const v = p.variants.find((x) => x.key === sel);
-  const { src, tiled } = useVariantImage(p, v);
+  const { src, tiled, drawn } = useVariantImage(p, v);
   return (
     <div className="mk-card" role="button" tabIndex={0} onClick={() => onOpen(p, sel)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(p, sel); } }} aria-label={`${p.name}, details`}>
       <div className="mk-img">
         {src ? <Picture src={src} tiled={tiled} alt="" /> : <div style={{ width: "100%", height: "100%", background: v?.hex ?? p.render?.base ?? "var(--sunk)" }} />}
         <span className="tag"><PriceTag s={p.price_status} /></span>
+        {drawn && src && <span className="mk-drawn" title="Drawn from the product's colour and pattern; close-up photo to come">Illustration</span>}
       </div>
       <div className="mk-body">
         <b>{p.name}</b>
@@ -88,8 +104,9 @@ function DialogBody({ p, initial, onClose }: { p: MarketProduct; initial?: strin
   const styles = all.filter((v) => v.colour === colour);
   const [styleKey, setStyleKey] = useState(start?.key);
   const v = styles.find((s) => s.key === styleKey) ?? styles[0];
-  const { src, approximate, tiled } = useVariantImage(p, v);
-  const shots = [...new Set([v?.face, v?.sample, ...(v?.rooms ?? []), ...p.images.filter((i) => !all.some((o) => o !== v && (o.face === i || o.sample === i)))].filter((x): x is string => !!x))];
+  const { src, approximate, tiled, drawn } = useVariantImage(p, v);
+  // the close-up first, then this colour's laid sample and room scenes, then the product's other pictures
+  const shots = [...new Set([src, v?.face, v?.sample, ...(v?.rooms ?? []), ...p.images.filter((i) => !all.some((o) => o !== v && (o.face === i || o.sample === i)))].filter((x): x is string => !!x))];
   const [shot, setShot] = useState<string | null>(null);
   const shown = shot && shots.includes(shot) ? shot : src;
   const sizes = p.size_options.join(", ");
@@ -100,6 +117,7 @@ function DialogBody({ p, initial, onClose }: { p: MarketProduct; initial?: strin
         <div className="pd-main">
           {shown ? <Picture src={shown} tiled={tiled && shown === src} alt={`${p.name}${v ? `, ${v.colour}` : ""}`} /> : <div style={{ width: "100%", height: "100%", background: v?.hex ?? "var(--sunk)" }} />}
           {approximate && shown === src && <span className="note-ap">Colour approximated from another colour&apos;s photo</span>}
+          {drawn && shown === src && <span className="note-ap">Drawn from the product&apos;s colour and pattern; close-up photo to come</span>}
         </div>
         {shots.length > 1 && (
           <div className="pd-thumbs">
