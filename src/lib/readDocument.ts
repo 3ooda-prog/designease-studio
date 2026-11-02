@@ -1,4 +1,5 @@
-import Anthropic, { toFile } from "@anthropic-ai/sdk";
+import Anthropic from "@anthropic-ai/sdk";
+import { PDFDocument } from "pdf-lib";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 // Reads one uploaded project document with Claude: what it is, which phase it belongs to, its key facts, and any
@@ -33,6 +34,22 @@ type Read = {
   levels: { bases: number[]; heights: number[] };
 };
 
+const MAX_INLINE = 10 * 1048576;
+
+// Copies leading pages into a new PDF until it nears MAX_INLINE.
+async function firstPages(bytes: Buffer) {
+  const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+  const total = src.getPageCount();
+  let n = Math.max(1, Math.min(total, Math.floor((total * MAX_INLINE * 0.9) / bytes.length)));
+  for (;;) {
+    const out = await PDFDocument.create();
+    (await out.copyPages(src, [...Array(n).keys()])).forEach((p) => out.addPage(p));
+    const saved = Buffer.from(await out.save());
+    if (saved.length <= MAX_INLINE || n === 1) return { bytes: saved, pages: n, total };
+    n = Math.max(1, Math.floor(n * 0.7));
+  }
+}
+
 const PLACEHOLDER = /^(from the benayat file|zoning to confirm|location to add)/i;
 const empty = (v: unknown) => v == null || v === "" || (typeof v === "string" && PLACEHOLDER.test(v));
 
@@ -49,23 +66,21 @@ export async function readDocument(supabase: SupabaseClient, documentId: string)
   const { data: blob, error: de } = await supabase.storage.from("documents").download(doc.storage_path);
   if (de || !blob) return { ok: false, error: de?.message ?? "Couldn't fetch the file." };
   const client = new Anthropic();
-  const bytes = Buffer.from(await blob.arrayBuffer());
-  // inline requests cap at 32 MB after base64; bigger PDFs (drawing sets) go through the Files API, expiring in an hour
-  let uploadedId: string | null = null;
-  let file: Anthropic.Beta.BetaContentBlockParam;
-  if (media === "application/pdf" && bytes.length > 20 * 1048576) {
-    const up = await client.files.upload({ file: await toFile(bytes, name, { type: media }), expires_in_seconds: 3600 });
-    uploadedId = up.id;
-    file = { type: "document", source: { type: "file", file_id: up.id } };
-  } else {
+  let read: Read;
+  let partial = "";
+  try {
+    // Big drawing sets are trimmed to their first pages: the cover, site plan and title blocks carry the key facts,
+    // and a normal-sized request works everywhere (the host's AI gateway doesn't accept file uploads).
+    let bytes = Buffer.from(await blob.arrayBuffer());
+    if (media === "application/pdf" && bytes.length > MAX_INLINE) {
+      const trimmed = await firstPages(bytes);
+      partial = `Read the first ${trimmed.pages} of ${trimmed.total} pages (the file is ${Math.round(bytes.length / 1048576)} MB).`;
+      bytes = trimmed.bytes;
+    }
     const data = bytes.toString("base64");
-    file = media === "application/pdf"
+    const file: Anthropic.Beta.BetaContentBlockParam = media === "application/pdf"
       ? { type: "document", source: { type: "base64", media_type: "application/pdf", data } }
       : { type: "image", source: { type: "base64", media_type: media as "image/png" | "image/jpeg" | "image/webp", data } };
-  }
-
-  let read: Read;
-  try {
     const msg = await client.beta.messages.stream({
       model: "claude-opus-5-5", max_tokens: 16000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
       output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
@@ -77,8 +92,6 @@ export async function readDocument(supabase: SupabaseClient, documentId: string)
     const error = e instanceof Error ? e.message : String(e);
     await supabase.from("documents").update({ read_at: new Date().toISOString(), read_error: error }).eq("id", doc.id);
     return { ok: false, error };
-  } finally {
-    if (uploadedId) await client.files.delete(uploadedId).catch(() => {});
   }
 
   // the document row: what it is, its phase, its facts
@@ -86,7 +99,7 @@ export async function readDocument(supabase: SupabaseClient, documentId: string)
   await supabase.from("documents").update({
     title: read.title || doc.title, ref: read.summary || name, need_key: type, phase: type && PHASE_OF[type] != null ? PHASE_OF[type] : undefined,
     facts: read.facts.length ? read.facts.map((f) => [f.label, f.value]) : null, status: "have", src: "upload",
-    extracted: read, read_at: new Date().toISOString(), read_error: null,
+    extracted: read, read_at: new Date().toISOString(), read_error: partial || null,
   }).eq("id", doc.id);
 
   // the project: fill only what is still empty

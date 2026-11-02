@@ -11,6 +11,12 @@ export async function POST(_req: Request, ctx: RouteContext<"/api/documents/[id]
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return Response.json({ ok: false, error: "Sign in first." }, { status: 401 });
-  const result = await readDocument(supabase, id);
-  return Response.json(result, { status: result.ok ? 200 : 422 });
+  try {
+    const result = await readDocument(supabase, id);
+    return Response.json(result, { status: result.ok ? 200 : 422 });
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    await supabase.from("documents").update({ read_at: new Date().toISOString(), read_error: error }).eq("id", id);
+    return Response.json({ ok: false, error }, { status: 500 });
+  }
 }
