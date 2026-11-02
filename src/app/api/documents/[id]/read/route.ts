@@ -13,7 +13,8 @@ export async function POST(req: Request, ctx: RouteContext<"/api/documents/[id]/
   if (!user) return Response.json({ ok: false, error: "Sign in first." }, { status: 401 });
   try {
     const part = Math.max(0, Number(new URL(req.url).searchParams.get("part")) || 0);
-    const result = await readDocument(supabase, id, part);
+    const pages = req.headers.get("content-type")?.includes("json") ? await req.json().catch(() => null) : null;
+    const result = await readDocument(supabase, id, part, pages);
     return Response.json(result, { status: result.ok ? 200 : 422 });
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);

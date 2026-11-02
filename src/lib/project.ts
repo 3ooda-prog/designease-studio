@@ -63,7 +63,7 @@ export async function loadProject(slug: string) {
 
   const [{ data: cfg }, { data: docs }, { data: products }, { data: sels }, { data: miles }, { data: profile }] = await Promise.all([
     supabase.from("app_config").select("key, value").in("key", ["stages", "phases"]),
-    supabase.from("documents").select("id, phase, title, ref, src, meta, facts, has_sheets, action, status, need_key, storage_path, read_at").eq("project_id", project.id).order("created_at"),
+    supabase.from("documents").select("id, phase, title, ref, src, meta, facts, has_sheets, action, status, need_key, storage_path, read_at, read_error").eq("project_id", project.id).order("created_at"),
     supabase.from("products").select("id, serial_id, name, category, material_type, colour_family, country_of_origin, origin, finish, thickness_mm, size_options, price, price_status, uses, anti_slip, images, variants, render").eq("is_published", true).order("serial_id"),
     supabase.from("selections").select("zone_id, surface, value").eq("project_id", project.id),
     supabase.from("milestones").select("stage, name, amount_bhd, status, note").eq("project_id", project.id).order("stage"),
@@ -125,6 +125,6 @@ export async function buildProjectData({ user, project, cfg, docs, products, sel
     hasPlan: rooms.length > 0,
     hasSite: Array.isArray((project.site as { plot?: unknown[] })?.plot) && ((project.site as { plot: unknown[] }).plot.length > 2),
     estimatedSite: estimatedSite(project.plot_area),
-    unreadDocs: (docs ?? []).filter((d: any) => d.storage_path && !d.read_at).map((d: any) => d.id as string),
+    unreadDocs: (docs ?? []).filter((d: any) => d.storage_path && (!d.read_at || /too large|limit|skipped|error|stopped|failed|^\d{3} /i.test(d.read_error ?? ""))).map((d: any) => d.id as string),
   };
 }

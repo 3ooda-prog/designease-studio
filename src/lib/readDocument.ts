@@ -1,45 +1,48 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { PDFDocument } from "pdf-lib";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { choosePages } from "@/lib/pagePick";
 
 // Reads one uploaded project document with Claude: what it is, which phase it belongs to, its key facts, and any
-// project details it settles (parcel, zone, plot area and outline...). Facts only fill fields that are still empty,
-// so a person's entry or an earlier, better source is never overwritten.
+// project details it settles (parcel, zone, plot area and outline, levels, rooms...). Facts only fill fields that are
+// still empty, so a person's entry or an earlier, better source is never overwritten.
 
 const DOC_TYPES = ["deed", "survey", "oid", "brief", "concept", "arch", "cad", "struct", "permit", "benayat", "contract", "orders", "inspect", "paid", "snag", "ccapp", "other"] as const;
 const PHASE_OF: Record<string, number> = { deed: 0, survey: 0, oid: 0, brief: 1, concept: 2, arch: 3, cad: 3, struct: 3, permit: 4, benayat: 4, contract: 5, orders: 5, inspect: 6, paid: 6, snag: 7, ccapp: 7 };
+const ROOM_TYPES = ["bedroom", "bath", "wc", "kitchen", "living", "majlis", "dining", "family", "lobby", "entry", "stair", "dress", "maid", "laundry", "store", "garage", "balcony", "terrace", "play", "office", "retail", "cafe", "void", "other"] as const;
 
-const SYSTEM = `You read documents uploaded to a home design and build project in Bahrain (title deeds, survey certificates, CPR/CR, Benayat building permit applications and permits, architectural and structural drawings, contracts, BOQs, inspection reports, receipts, snag lists, completion papers). Report only what the document shows; leave fields empty when it doesn't state them. Never guess.
-- doc_type: deed (title deed), survey (survey/cadastral certificate or site plan), oid (owner ID, CPR or CR), brief, concept, arch (architectural plans/elevations), cad, struct, permit (building permit), benayat (Benayat application), contract, orders (BOQ, purchase orders), inspect, paid (payments, receipts), snag, ccapp (completion certificate application), other.
+export const SYSTEM = `You read documents uploaded to a home or interior design and build project in Bahrain (title deeds, survey certificates, CPR/CR, Benayat building permit applications and permits, architectural and interior drawings, structural drawings, contracts, BOQs, inspection reports, receipts, snag lists, completion papers). Report only what the document shows; leave fields empty when it doesn't state them. Never guess facts.
+- doc_type: deed (title deed), survey (survey/cadastral certificate or site plan), oid (owner ID, CPR or CR), brief, concept (concept or schematic design, mood, 3D views), arch (architectural or interior plans/elevations), cad, struct, permit (building permit), benayat (Benayat application), contract, orders (BOQ, purchase orders), inspect, paid (payments, receipts), snag, ccapp (completion certificate application), other.
 - title: a short name for the document as a person would file it, for example "Title deed 2026-TD-17272".
 - summary: one sentence on what it establishes.
 - facts: up to 8 label/value pairs worth showing on the project (zone, plot area, built-up area, permit number, dates, owner).
 - project: the project details the document states. plot_area_m2 is the registered plot area. land_class is the zoning code with its name when given, e.g. "RA, private residential A".
 - plot: only when the document prints the plot's boundary dimensions (a deed map or survey drawing). Give the corner points in metres in drawing order, starting at [0,0], x to the east and y to the south as drawn, from the printed side lengths; and for each side from the first point to the next, whether it faces a road, a neighbour or a shared wall, with its label (road number or parcel number). Empty lists when not printed.
-- levels: finished floor levels in metres when elevations or sections print them (ground first), with storey heights.`;
+- levels: finished floor levels in metres when elevations or sections print them (ground first), with storey heights.
+- floors: only from floor plan drawings that show rooms or labelled spaces (not 3D views, ceiling or power plans). One entry per storey drawn (ground floor, mezzanine, first floor...), with its name as drawn, its finished level in metres (0 for ground when not printed) and its floor-to-ceiling height when a section or note prints it (else 0). For each room or labelled space give a rectangle in metres: x0 to x1 left to right, y0 to y1 top to bottom as drawn, measured from the top-left outer corner of the building or unit, with the same origin on every storey so they stack. Take sizes from printed dimensions first, then the scale bar or stated scale, then door widths (about 0.9 m) and furniture to judge scale. Rooms should meet at shared walls without overlapping; an L-shaped room is two rectangles with the same name. An open void or double-height space seen from an upper storey is type void. Empty list when no floor plan is shown.`;
 
 const str = { type: "string" } as const, num = { type: "number" } as const;
 const obj = (p: Record<string, unknown>) => ({ type: "object", additionalProperties: false, required: Object.keys(p), properties: p });
-const SCHEMA = obj({
+export const SCHEMA = obj({
   doc_type: { type: "string", enum: DOC_TYPES }, title: str, summary: str,
   facts: { type: "array", items: obj({ label: str, value: str }) },
   project: obj({ parcel: str, block: str, area_name: str, road: str, plot_area_m2: num, land_class: str, owner: str, building_type: str, floors: num, built_up_area_m2: num, permit_number: str }),
   plot: obj({ points: { type: "array", items: { type: "array", items: num } }, sides: { type: "array", items: obj({ kind: { type: "string", enum: ["road", "neighbour", "shared"] }, label: str }) } }),
   levels: obj({ bases: { type: "array", items: num }, heights: { type: "array", items: num } }),
+  floors: { type: "array", items: obj({ name: str, level_m: num, height_m: num, rooms: { type: "array", items: obj({ name: str, type: { type: "string", enum: ROOM_TYPES }, x0: num, x1: num, y0: num, y1: num }) } }) },
 });
+type FloorRead = { name: string; level_m: number; height_m: number; rooms: { name: string; type: string; x0: number; x1: number; y0: number; y1: number }[] };
 type Read = {
   doc_type: string; title: string; summary: string; facts: { label: string; value: string }[];
   project: { parcel: string; block: string; area_name: string; road: string; plot_area_m2: number; land_class: string; owner: string; building_type: string; floors: number; built_up_area_m2: number; permit_number: string };
   plot: { points: number[][]; sides: { kind: "road" | "neighbour" | "shared"; label: string }[] };
   levels: { bases: number[]; heights: number[] };
+  floors: FloorRead[];
 };
+// Page pictures made in the browser (see docPages.ts): the chosen pages of this part, as JPEGs.
+export type PagesIn = { total: number; parts: number[][]; images: { page: number; data: string; media: "image/jpeg" }[] } | null;
 
-// Large documents are read in small parts so each request stays under the AI gateway's per-request limit and the
-// host's 60-second function limit. Only the pages that matter are read: page 1 (cover, title block) plus pages whose
-// text mentions the plot, zoning, levels or permits.
-const SMALL = 3 * 1048576, PAGES_PER_PART = 2, MAX_PAGES = 6;
-const KEYWORDS = /site plan|location|plot|parcel|block|road|setback|boundary|survey|area|zone|zoning|level|elevation|section|ffl|permit|benayat|owner|deed|built.?up|storey|floor plan|title/gi;
-
+// Server fallback when no pictures were sent: the same page choice, sent as trimmed PDFs.
 async function pageTexts(bytes: Buffer): Promise<string[] | null> {
   try {
     const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -53,21 +56,10 @@ async function pageTexts(bytes: Buffer): Promise<string[] | null> {
   } catch { return null; }
 }
 
-// Which pages to read, grouped into parts. Small documents are one part, read whole.
 export async function planParts(bytes: Buffer): Promise<{ total: number; parts: number[][] }> {
-  const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
-  const total = src.getPageCount();
-  if (bytes.length <= SMALL && total <= PAGES_PER_PART * 2) return { total, parts: [[...Array(total).keys()]] };
-  const texts = await pageTexts(bytes);
-  let pages: number[];
-  if (texts) {
-    const score = texts.map((s, i) => ({ i, s: (s.match(KEYWORDS) ?? []).length }));
-    pages = [0, ...score.filter((x) => x.i > 0 && x.s > 0).sort((a, b) => b.s - a.s).map((x) => x.i)].slice(0, MAX_PAGES).sort((a, b) => a - b);
-    if (pages.length < 3) pages = [...new Set([...pages, 1, 2, 3].filter((i) => i < total))].slice(0, MAX_PAGES).sort((a, b) => a - b);
-  } else pages = [...Array(Math.min(total, 4)).keys()];
-  const parts: number[][] = [];
-  for (let i = 0; i < pages.length; i += PAGES_PER_PART) parts.push(pages.slice(i, i + PAGES_PER_PART));
-  return { total, parts };
+  const total = (await PDFDocument.load(bytes, { ignoreEncryption: true })).getPageCount();
+  const small = bytes.length <= 3 * 1048576;
+  return { total, parts: choosePages(small && total <= 4 ? null : await pageTexts(bytes), total, small) };
 }
 
 async function extractPages(bytes: Buffer, pages: number[]) {
@@ -81,50 +73,121 @@ const tooBig = (e: unknown) => /input_tokens_exceeded|request size exceeds|too l
 
 const PLACEHOLDER = /^(from the benayat file|zoning to confirm|location to add)/i;
 const empty = (v: unknown) => v == null || v === "" || (typeof v === "string" && PLACEHOLDER.test(v));
+const r2 = (n: number) => Math.round(n * 100) / 100;
 
-export async function readDocument(supabase: SupabaseClient, documentId: string, part = 0) {
+// Storeys read from the drawings become the finishes plan and the building's massing. Keys follow the prototype
+// (G ground, M mezzanine, F first...).
+export function buildPlan(floors: FloorRead[]) {
+  const usable = floors
+    .map((f) => ({ ...f, rooms: f.rooms.filter((r) => r.type !== "void" && [r.x0, r.x1, r.y0, r.y1].every(Number.isFinite) && Math.abs(r.x1 - r.x0) > 0.3 && Math.abs(r.y1 - r.y0) > 0.3) }))
+    .filter((f) => f.rooms.length)
+    .sort((a, b) => a.level_m - b.level_m);
+  if (!usable.length) return null;
+  const used = new Set<string>();
+  const keyOf = (name: string, i: number) => {
+    const n = name.toLowerCase();
+    let k = /mezz/.test(n) ? "M" : /ground|^gf|basement/.test(n) ? "G" : /first|1st/.test(n) ? "F" : /second|2nd/.test(n) ? "S" : /roof|top/.test(n) ? "R" : `L${i}`;
+    while (used.has(k)) k += i;
+    used.add(k);
+    return k;
+  };
+  const heights = usable.map((f) => (f.height_m > 1.8 ? f.height_m : /mezz/i.test(f.name) ? 2.6 : 3.2));
+  // when every storey says level 0, stack them on the storey heights
+  const flat = usable.length > 1 && usable.every((f) => !f.level_m);
+  const bases = usable.reduce<number[]>((b, f, i) => [...b, flat ? (i ? b[i - 1] + heights[i - 1] + 0.3 : 0) : f.level_m], []);
+  const plan: Record<string, { name: string; level: string; rooms: { r: number[]; id: string; name: string; type: string; group: string }[] }> = {};
+  usable.forEach((f, i) => {
+    const ids = new Set<string>();
+    plan[keyOf(f.name, i)] = {
+      name: f.name, level: `${bases[i] >= 0 ? "+" : ""}${bases[i].toFixed(2)}`,
+      rooms: f.rooms.map((r) => {
+        const base = r.name.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 16) || "room";
+        let id = base, k = 2;
+        while (ids.has(id)) id = `${base}${k++}`;
+        ids.add(id);
+        return { r: [r2(Math.min(r.x0, r.x1)), r2(Math.max(r.x0, r.x1)), r2(Math.min(r.y0, r.y1)), r2(Math.max(r.y0, r.y1))], id, name: r.name, type: r.type === "other" ? "living" : r.type, group: r.name };
+      }),
+    };
+  });
+  const all = Object.values(plan).flatMap((f) => f.rooms.map((r) => r.r));
+  const box = [Math.min(...all.map((r) => r[0])), Math.max(...all.map((r) => r[1])), Math.min(...all.map((r) => r[2])), Math.max(...all.map((r) => r[3]))];
+  return {
+    plan,
+    floors: Object.values(plan).map((f) => f.rooms.filter((r) => !["balcony", "terrace"].includes(r.type)).map((r) => ({ r: r.r }))),
+    levels: { bases: bases.map(r2), heights: heights.map(r2), slab: 0.3 },
+    box,
+  };
+}
+
+// merge storeys found across parts: a storey seen again keeps whichever reading found more rooms
+function mergeFloors(a: FloorRead[] = [], b: FloorRead[] = []) {
+  const out = [...a];
+  for (const f of b) {
+    const i = out.findIndex((x) => x.name.toLowerCase() === f.name.toLowerCase());
+    if (i < 0) out.push(f); else if (f.rooms.length > out[i].rooms.length) out[i] = f;
+  }
+  return out;
+}
+
+export async function readDocument(supabase: SupabaseClient, documentId: string, part = 0, pagesIn: PagesIn = null) {
   const { data: doc } = await supabase.from("documents").select("id, project_id, title, storage_path, need_key").eq("id", documentId).maybeSingle();
   if (!doc?.storage_path) return { ok: false, error: "No file to read." };
   const name = doc.storage_path.split("/").pop() ?? "";
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   const media = ext === "pdf" ? "application/pdf" : ext === "png" ? "image/png" : ["jpg", "jpeg"].includes(ext) ? "image/jpeg" : ext === "webp" ? "image/webp" : null;
-  if (!media) {
+  if (!media && !pagesIn?.images?.length) {
     await supabase.from("documents").update({ read_at: new Date().toISOString(), read_error: "CAD files are kept for the drawings layer but can't be read as text yet." }).eq("id", doc.id);
     return { ok: false, error: "Not a PDF or image." };
   }
-  const { data: blob, error: de } = await supabase.storage.from("documents").download(doc.storage_path);
-  if (de || !blob) return { ok: false, error: de?.message ?? "Couldn't fetch the file." };
   const client = new Anthropic();
-  const bytes = Buffer.from(await blob.arrayBuffer());
-  const ask = async (content: Anthropic.Beta.BetaContentBlockParam): Promise<Read> => {
+  const ask = async (content: Anthropic.Beta.BetaContentBlockParam[]): Promise<Read> => {
     const msg = await client.beta.messages.stream({
       model: "claude-opus-5-5", max_tokens: 16000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
       output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
-      system: SYSTEM, messages: [{ role: "user", content: [content, { type: "text", text: `File name: ${name}. Read this project document.` }] }],
+      system: SYSTEM, messages: [{ role: "user", content: [...content, { type: "text", text: `File name: ${name}. Read this project document.` }] }],
     }).finalMessage();
     if (msg.stop_reason !== "end_turn") throw new Error(`Claude stopped early (${msg.stop_reason}).`);
     return JSON.parse(msg.content.flatMap((x) => (x.type === "text" ? [x.text] : [])).join(""));
   };
   const pdf = (buf: Buffer): Anthropic.Beta.BetaContentBlockParam => ({ type: "document", source: { type: "base64", media_type: "application/pdf", data: buf.toString("base64") } });
+  const pics = (list: NonNullable<PagesIn>["images"], total: number): Anthropic.Beta.BetaContentBlockParam[] =>
+    list.flatMap((p) => [{ type: "text" as const, text: `Page ${p.page + 1} of ${total}:` }, { type: "image" as const, source: { type: "base64" as const, media_type: p.media, data: p.data } }]);
 
   let read: Read, parts = 1, note = "";
   try {
-    if (media !== "application/pdf") {
-      read = await ask({ type: "image", source: { type: "base64", media_type: media as "image/png" | "image/jpeg" | "image/webp", data: bytes.toString("base64") } });
-    } else {
-      const plan = await planParts(bytes);
-      parts = plan.parts.length;
-      const pages = plan.parts[Math.min(part, parts - 1)];
-      const whole = parts === 1 && pages.length === plan.total;
+    if (pagesIn?.images?.length) {
+      // pictures from the browser: already small, one part at a time
+      parts = pagesIn.parts.length;
+      const imgs = pagesIn.images;
       try {
-        read = await ask(pdf(whole ? bytes : await extractPages(bytes, pages)));
+        read = await ask(pics(imgs, pagesIn.total));
       } catch (e) {
-        if (!tooBig(e) || pages.length === 1) throw e;
-        // still over the limit: read the part's pages one at a time and keep the first useful answer
-        read = await ask(pdf(await extractPages(bytes, [pages[0]])));
-        note = `Page ${pages[1] + 1} was too large to read and was skipped.`;
+        if (!tooBig(e) || imgs.length === 1) throw e;
+        read = await ask(pics([imgs[0]], pagesIn.total));
+        note = `Page ${imgs[1].page + 1} was too large to read and was skipped.`;
       }
-      if (!whole) note = [`Read pages ${plan.parts.flat().map((p) => p + 1).join(", ")} of ${plan.total}, chosen for plot, zoning, levels and permit details.`, note].filter(Boolean).join(" ");
+      const all = pagesIn.parts.flat();
+      if (all.length < pagesIn.total) note = [`Read pages ${all.map((p) => p + 1).join(", ")} of ${pagesIn.total}, chosen for plot, zoning, levels, permit and floor plan details.`, note].filter(Boolean).join(" ");
+    } else {
+      const { data: blob, error: de } = await supabase.storage.from("documents").download(doc.storage_path);
+      if (de || !blob) return { ok: false, error: de?.message ?? "Couldn't fetch the file." };
+      const bytes = Buffer.from(await blob.arrayBuffer());
+      if (media !== "application/pdf") {
+        read = await ask([{ type: "image", source: { type: "base64", media_type: media as "image/png" | "image/jpeg" | "image/webp", data: bytes.toString("base64") } }]);
+      } else {
+        const plan = await planParts(bytes);
+        parts = plan.parts.length;
+        const pages = plan.parts[Math.min(part, parts - 1)];
+        const whole = parts === 1 && pages.length === plan.total;
+        try {
+          read = await ask([pdf(whole ? bytes : await extractPages(bytes, pages))]);
+        } catch (e) {
+          if (!tooBig(e) || pages.length === 1) throw e;
+          read = await ask([pdf(await extractPages(bytes, [pages[0]]))]);
+          note = `Page ${pages[1] + 1} was too large to read and was skipped.`;
+        }
+        if (!whole) note = [`Read pages ${plan.parts.flat().map((p) => p + 1).join(", ")} of ${plan.total}, chosen for plot, zoning, levels, permit and floor plan details.`, note].filter(Boolean).join(" ");
+      }
     }
   } catch (e) {
     const raw = e instanceof Error ? e.message : String(e);
@@ -141,15 +204,16 @@ export async function readDocument(supabase: SupabaseClient, documentId: string,
   const type = first ? (read.doc_type === "other" ? doc.need_key : read.doc_type) : (prior?.doc_type === "other" ? doc.need_key : prior?.doc_type ?? doc.need_key);
   const facts = [...((first ? [] : prev?.facts ?? []) as string[][]), ...read.facts.map((x) => [x.label, x.value])]
     .filter((x, i, all) => all.findIndex((y) => y[0].toLowerCase() === x[0].toLowerCase()) === i).slice(0, 12);
+  const floorsRead = first ? read.floors ?? [] : mergeFloors(prior?.floors, read.floors);
   await supabase.from("documents").update({
     ...(first ? { title: read.title || doc.title, ref: read.summary || name, need_key: type, phase: type && PHASE_OF[type] != null ? PHASE_OF[type] : undefined } : {}),
     facts: facts.length ? facts : null, status: "have", src: "upload",
-    extracted: first ? read : { ...prior, ...read, title: prior?.title || read.title, doc_type: prior?.doc_type ?? read.doc_type },
+    extracted: first ? read : { ...prior, ...read, title: prior?.title || read.title, doc_type: prior?.doc_type ?? read.doc_type, floors: floorsRead },
     read_at: last ? new Date().toISOString() : null, read_error: note || null,
   }).eq("id", doc.id);
 
   // the project: fill only what is still empty
-  const { data: project } = await supabase.from("projects").select("id, parcel, block, area, place, land_class, plot_area, site, model_mode").eq("id", doc.project_id).single();
+  const { data: project } = await supabase.from("projects").select("id, parcel, block, area, place, land_class, plot_area, site, plan, model_mode").eq("id", doc.project_id).single();
   if (!project) return { ok: true, title: read.title, type, filled: [] as string[], part, parts, done: last };
   const patch: Record<string, unknown> = {};
   const r = read.project;
@@ -160,22 +224,47 @@ export async function readDocument(supabase: SupabaseClient, documentId: string,
   if (r.land_class && empty(project.land_class)) patch.land_class = r.land_class;
   if (r.plot_area_m2 > 0 && empty(project.plot_area)) patch.plot_area = r.plot_area_m2;
 
-  const site = (project.site ?? {}) as { plot?: number[][]; floors?: unknown[]; levels?: { bases: number[]; heights: number[]; slab: number } };
+  type Site = { plot?: number[][]; edges?: unknown[]; floors?: unknown[]; levels?: { bases: number[]; heights: number[]; slab: number }; planFrom?: string; [k: string]: unknown };
+  const before = (project.site ?? {}) as Site;
+  let site = before;
   const pts = read.plot.points.filter((p) => p.length === 2 && p.every(Number.isFinite));
   const layers: { layer: string; status: string; source: string; note: string | null }[] = [];
+  const src = read.title || prior?.title || name;
   if (pts.length >= 3 && !(site.plot && site.plot.length >= 3)) {
     const edges = pts.map((_, i) => ({ kind: read.plot.sides[i]?.kind ?? "neighbour", label: read.plot.sides[i]?.label || undefined }));
-    patch.site = { ...site, plot: pts, edges, boundaryH: 2.1, levels: site.levels ?? { bases: [0.45], heights: [3.2], slab: 0.3 }, floors: site.floors ?? [], openings: [], balconies: [], landscape: {} };
+    site = { ...site, plot: pts, edges, boundaryH: 2.1, levels: site.levels ?? { bases: [0.45], heights: [3.2], slab: 0.3 }, floors: site.floors ?? [], openings: [], balconies: [], landscape: {} };
+    patch.site = site;
     if (project.model_mode !== "Full model") patch.model_mode = "Land only";
-    layers.push({ layer: "plot", status: "traced", source: read.title || name, note: "Traced from the document's printed dimensions. Check it before the client sees it." });
+    layers.push({ layer: "plot", status: "traced", source: src, note: "Traced from the document's printed dimensions. Check it before the client sees it." });
   }
-  if (read.levels.bases.length && site.floors?.length) {
-    patch.site = { ...(patch.site as object ?? site), levels: { bases: read.levels.bases, heights: read.levels.heights.length ? read.levels.heights : site.levels?.heights ?? [], slab: 0.3 } };
-    layers.push({ layer: "levels", status: "traced", source: read.title || name, note: null });
+
+  // rooms from the floor plans: the finishes plan and the 3D model, unless a person or another drawing set made one
+  const hasPlan = Object.keys((project.plan ?? {}) as object).length > 0;
+  const built = (!hasPlan || site.planFrom === doc.id) ? buildPlan(floorsRead) : null;
+  if (built) {
+    const [x0, x1, y0, y1] = built.box;
+    const estimated = !(site.plot && site.plot.length >= 3);
+    const plot = estimated ? [[x0 - 1, y0 - 1], [x1 + 1, y0 - 1], [x1 + 1, y1 + 1], [x0 - 1, y1 + 1]].map((p) => p.map(r2)) : site.plot!;
+    site = {
+      openings: [], balconies: [], landscape: {}, boundaryH: 0.6, ...site,
+      plot, edges: estimated ? plot.map(() => ({ kind: "shared" })) : site.edges,
+      floors: built.floors,
+      levels: read.levels.bases.length >= built.floors.length ? { bases: read.levels.bases, heights: read.levels.heights.length ? read.levels.heights : built.levels.heights, slab: 0.3 } : built.levels,
+      planFrom: doc.id,
+    };
+    patch.site = site;
+    patch.plan = built.plan;
+    patch.model_mode = "Full model";
+    if (estimated) layers.push({ layer: "plot", status: "estimated", source: src, note: "Outline taken from the rooms on the floor plans; no survey yet." });
+    layers.push({ layer: "rooms", status: "traced", source: src, note: "Rooms traced by Claude from the floor plans. Check sizes against the drawings." });
+    layers.push({ layer: "floors", status: "traced", source: src, note: `${built.floors.length} storey${built.floors.length > 1 ? "s" : ""} from the floor plans.` });
+  } else if (read.levels.bases.length && site.floors?.length) {
+    patch.site = { ...site, levels: { bases: read.levels.bases, heights: read.levels.heights.length ? read.levels.heights : site.levels?.heights ?? [], slab: 0.3 } };
+    layers.push({ layer: "levels", status: "traced", source: src, note: null });
   }
-  if (r.land_class) layers.push({ layer: "zone", status: type === "benayat" || type === "permit" ? "confirmed" : "traced", source: read.title || name, note: r.land_class });
+  if (r.land_class) layers.push({ layer: "zone", status: type === "benayat" || type === "permit" ? "confirmed" : "traced", source: src, note: r.land_class });
   if (Object.keys(patch).length) await supabase.from("projects").update(patch).eq("id", project.id);
   for (const l of layers) await supabase.from("project_layers").upsert({ project_id: project.id, ...l, updated_at: new Date().toISOString() }, { onConflict: "project_id,layer" });
 
-  return { ok: true, title: read.title || prior?.title, type, filled: Object.keys(patch), part, parts, done: last };
+  return { ok: true, title: read.title || prior?.title, type, filled: Object.keys(patch).map((k) => (k === "plan" ? "rooms" : k)), part, parts, done: last };
 }

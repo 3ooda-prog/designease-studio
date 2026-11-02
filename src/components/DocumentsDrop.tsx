@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { MAX_UPLOAD_MB } from "@/lib/uploads";
+import { planPdf, shrinkImage } from "@/lib/docPages";
 
 type Item = { name: string; state: "uploading" | "reading" | "done" | "error"; note: string };
 
@@ -17,16 +18,43 @@ export async function uploadAndRead(projectId: string, phase: number, file: File
   if (ue) { onState("error", `Didn't upload: ${ue.message}`); return; }
   const { data: doc, error: ie } = await supabase.from("documents").insert({ project_id: projectId, phase, title: file.name.replace(/\.[^.]+$/, ""), ref: file.name, status: "have", src: "upload", storage_path: path }).select("id").single();
   if (ie || !doc) { onState("error", `Uploaded, but couldn't be listed: ${ie?.message}`); return; }
-  await readUploaded(doc.id, onState);
+  await readUploaded(doc.id, onState, file);
 }
 
-export async function readUploaded(documentId: string, onState: (s: Item["state"], note: string) => void) {
+// The browser picks the pages worth reading and sends them as small pictures, a part at a time, so no request is
+// over the AI gateway's size limit. Files it can't picture (CAD) go to the server as they are.
+async function preparePages(documentId: string, file?: File) {
+  if (!file) {
+    const supabase = createClient();
+    const { data: row } = await supabase.from("documents").select("storage_path").eq("id", documentId).maybeSingle();
+    if (!row?.storage_path) return null;
+    const { data: blob } = await supabase.storage.from("documents").download(row.storage_path);
+    if (!blob) return null;
+    file = new File([blob], row.storage_path.split("/").pop() ?? "document", { type: blob.type });
+  }
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  try {
+    if (ext === "pdf") return await planPdf(file);
+    if (["png", "jpg", "jpeg", "webp", "heic"].includes(ext)) {
+      const pic = await shrinkImage(file);
+      return { total: 1, parts: [[0]], pictures: async () => [pic] };
+    }
+  } catch { /* unreadable in the browser: let the server try */ }
+  return null;
+}
+
+export async function readUploaded(documentId: string, onState: (s: Item["state"], note: string) => void, file?: File) {
   // large documents come back in parts; read each in turn, merging as they arrive
+  onState("reading", "Choosing the pages to read…");
+  const prep = await preparePages(documentId, file);
   const filled = new Set<string>();
   let title = "";
   for (let part = 0; part < 12; part++) {
-    onState("reading", part ? `Claude is reading part ${part + 1}…` : "Claude is reading it…");
-    const r = await fetch(`/api/documents/${documentId}/read?part=${part}`, { method: "POST" });
+    onState("reading", part ? `Claude is reading part ${part + 1}${prep ? ` of ${prep.parts.length}` : ""}…` : "Claude is reading it…");
+    const body = prep && part < prep.parts.length
+      ? JSON.stringify({ total: prep.total, parts: prep.parts, images: await prep.pictures(prep.parts[part]) })
+      : undefined;
+    const r = await fetch(`/api/documents/${documentId}/read?part=${part}`, { method: "POST", body, headers: body ? { "content-type": "application/json" } : undefined });
     const j = await r.json().catch(() => ({ ok: false, error: r.status === 504 || r.status === 502 ? "The read took longer than the server allows. Try again; large documents are read in parts." : `Server error ${r.status}` }));
     if (!j.ok) { onState("error", `${title ? `Read in part (filed as ${title}). ` : "Saved, but not read: "}${j.error}`); return; }
     title = j.title || title;
@@ -68,7 +96,7 @@ export default function DocumentsDrop({ projectId, phase, unread = [] }: { proje
       <p style={{ color: "var(--ink-2)", fontSize: 14, marginBottom: 12 }}>Drop deeds, survey certificates, permits, drawings or reports. Claude reads each one, files it under its phase and fills in the plot, zone and permit details it finds. The 3D sharpens as documents arrive.</p>
       {unread.length > 0 && !items.length && (
         <div className="wnote" style={{ marginBottom: 12, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-          <span>{unread.length} uploaded document{unread.length > 1 ? "s haven't" : " hasn't"} been read yet.</span>
+          <span>{unread.length} uploaded document{unread.length > 1 ? "s haven't" : " hasn't"} been read fully yet.</span>
           <button type="button" className="btn sm" onClick={readPending}>Read {unread.length > 1 ? "them" : "it"} now</button>
         </div>
       )}
