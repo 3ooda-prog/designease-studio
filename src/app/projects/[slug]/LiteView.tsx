@@ -56,6 +56,7 @@ export default function LiteView({ projectId, unread, project: p, site, stages, 
           <p className="lnote">{note}</p>
         </div>
       </section>
+      <section className="phases" style={{ paddingBottom: 0 }}><div className="wrap"><DocumentsDrop projectId={projectId} phase={p.phase} unread={unread} /></div></section>
       <section className="phases"><div className="wrap">
         <div className="ph-head"><h2>Project phases</h2><p>Documents stay with the phase they belong to.</p></div>
         <ol className="rail">{phases.map((ph, i) => (
@@ -71,7 +72,6 @@ export default function LiteView({ projectId, unread, project: p, site, stages, 
               : <div className="drow">{body}</div>}</li>;
           }) : <li className="dmeta">No documents for this phase.</li>}</ul>
         </div>
-        <DocumentsDrop projectId={projectId} phase={p.phase} unread={unread} />
         <div className="ppanel lfin"><h3>Finishes</h3><p>{fin}</p></div>
       </div></section>
     </>

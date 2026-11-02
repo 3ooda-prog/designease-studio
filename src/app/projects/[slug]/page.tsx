@@ -6,6 +6,7 @@ import { loadProject } from "@/lib/project";
 import ProjectView from "./ProjectView";
 import LiteView from "./LiteView";
 import DocumentsDrop from "@/components/DocumentsDrop";
+import AddDocumentsButton from "@/components/AddDocumentsButton";
 
 export default function Page({ params }: PageProps<"/projects/[slug]">) {
   return <Suspense fallback={<div className="wrap"><p className="empty">Loading…</p></div>}><Project params={params} /></Suspense>;
@@ -24,6 +25,7 @@ async function Project({ params }: { params: PageProps<"/projects/[slug]">["para
         <Link href="/" className="linkb">All projects</Link>
         <span>{header}</span>
         {p.code && <span className="idchip">Project {p.code}</span>}
+        <AddDocumentsButton />
         {data.hasPlan && <button type="button" className="btn sm" id="docsBtn">Documents</button>}
       </TopBar>
       {data.hasPlan

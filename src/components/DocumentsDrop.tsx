@@ -54,7 +54,7 @@ export default function DocumentsDrop({ projectId, phase, unread = [] }: { proje
   }
 
   return (
-    <div className="ppanel" style={{ marginTop: 16 }}>
+    <div className="ppanel" id="add-documents" style={{ marginTop: 16, scrollMarginTop: 24 }}>
       <h3 style={{ fontSize: 22, marginBottom: 6 }}>Add documents</h3>
       <p style={{ color: "var(--ink-2)", fontSize: 14, marginBottom: 12 }}>Drop deeds, survey certificates, permits, drawings or reports. Claude reads each one, files it under its phase and fills in the plot, zone and permit details it finds. The 3D sharpens as documents arrive.</p>
       {unread.length > 0 && !items.length && (
@@ -65,7 +65,7 @@ export default function DocumentsDrop({ projectId, phase, unread = [] }: { proje
       )}
       <label className="drop" style={over ? { borderColor: "var(--blueprint)", background: "var(--blueprint-soft)" } : undefined}
         onDragEnter={() => setOver(true)} onDragLeave={() => setOver(false)} onDrop={() => setOver(false)}>
-        <input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.dwg,.dxf,.ifc" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+        <input id="add-documents-input" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.dwg,.dxf,.ifc" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
         <b>{over ? "Drop to add" : "Drop documents here, or click to choose"}</b><span>PDF or images are read automatically; CAD files are stored for the drawings layer. Up to {MAX_UPLOAD_MB} MB each.</span>
       </label>
       {items.length > 0 && (
