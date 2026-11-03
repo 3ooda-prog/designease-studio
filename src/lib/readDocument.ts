@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { PDFDocument } from "pdf-lib";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { choosePages } from "@/lib/pagePick";
+import { onWall, newId, type InteriorSetup, type Opening, type OpeningKind } from "@/lib/openings";
 
 // Reads one uploaded project document with Claude: what it is, which phase it belongs to, its key facts, and any
 // project details it settles (parcel, zone, plot area and outline, levels, rooms...). Facts only fill fields that are
@@ -21,6 +22,7 @@ export const SYSTEM = `You read documents uploaded to a home or interior design 
 - levels: finished floor levels in metres when elevations or sections print them (ground first), with storey heights.
 - floors: only from floor plan drawings that show rooms or labelled spaces (not 3D views, ceiling or power plans). One entry per storey drawn (ground floor, mezzanine, first floor...), with its name as drawn, its finished level in metres (0 for ground when not printed) and its floor-to-ceiling height when a section or note prints it (else 0). For each room or labelled space give a rectangle in metres: x0 to x1 left to right, y0 to y1 top to bottom as drawn, measured from the top-left outer corner of the building or unit, with the same origin on every storey so they stack. Take sizes from printed dimensions first, then the scale bar or stated scale, then door widths (about 0.9 m) and furniture to judge scale. Rooms should meet at shared walls without overlapping; an L-shaped room is two rectangles with the same name. An open void or double-height space seen from an upper storey is type void. Empty list when no floor plan is shown.
   Room checklist, for every floor plan: first read any room schedule, legend or numbered key printed on the sheet (for example a "No. / Space / Function" table) and the labels on the plan. Then list the enclosed rooms first (toilets and WCs, stores, kitchens and pantries, plant or electrical rooms, offices, bedrooms, any room walled all round with a door), checking every one in the schedule and every small walled room with fixtures (WC pan, basin, shower) appears; then the open zones of open-plan areas (seating, display, reception, circulation). Mark enclosed true for a room walled all round, false for a zone in an open space. Small rooms are easy to miss among furniture symbols: look again before answering.
+  Openings: for each storey, also list the doors, windows and shopfront glazing in the outer walls of the building or unit, each as a segment in the same metres frame (x0,y0 to x1,y1 along the wall, its width the opening's width): a door where the plan shows a door leaf or swing in an outer wall, a window where it shows a window, shopfront for a run of full-height glazing onto the street or mall, opening for a gap with no door. Leave out doors between rooms inside the unit.
 - Pages may carry a note from the designer saying what they are. Trust it: a page marked as a floor plan of a storey is that storey (use that storey name); a page marked ceiling or power plan is not a floor plan, so trace no rooms from it.`;
 
 const str = { type: "string" } as const, num = { type: "number" } as const;
@@ -31,9 +33,10 @@ export const SCHEMA = obj({
   project: obj({ parcel: str, block: str, area_name: str, road: str, plot_area_m2: num, land_class: str, owner: str, building_type: str, floors: num, built_up_area_m2: num, permit_number: str }),
   plot: obj({ points: { type: "array", items: { type: "array", items: num } }, sides: { type: "array", items: obj({ kind: { type: "string", enum: ["road", "neighbour", "shared"] }, label: str }) } }),
   levels: obj({ bases: { type: "array", items: num }, heights: { type: "array", items: num } }),
-  floors: { type: "array", items: obj({ name: str, level_m: num, height_m: num, rooms: { type: "array", items: obj({ name: str, type: { type: "string", enum: ROOM_TYPES }, enclosed: { type: "boolean" }, x0: num, x1: num, y0: num, y1: num }) } }) },
+  floors: { type: "array", items: obj({ name: str, level_m: num, height_m: num, rooms: { type: "array", items: obj({ name: str, type: { type: "string", enum: ROOM_TYPES }, enclosed: { type: "boolean" }, x0: num, x1: num, y0: num, y1: num }) },
+    openings: { type: "array", items: obj({ kind: { type: "string", enum: ["door", "window", "shopfront", "opening"] }, x0: num, y0: num, x1: num, y1: num }) } }) },
 });
-type FloorRead = { name: string; level_m: number; height_m: number; rooms: { name: string; type: string; enclosed?: boolean; x0: number; x1: number; y0: number; y1: number }[] };
+type FloorRead = { name: string; level_m: number; height_m: number; rooms: { name: string; type: string; enclosed?: boolean; x0: number; x1: number; y0: number; y1: number }[]; openings?: { kind: OpeningKind; x0: number; y0: number; x1: number; y1: number }[] };
 type Read = {
   doc_type: string; title: string; summary: string; facts: { label: string; value: string }[];
   project: { parcel: string; block: string; area_name: string; road: string; plot_area_m2: number; land_class: string; owner: string; building_type: string; floors: number; built_up_area_m2: number; permit_number: string };
@@ -87,6 +90,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 // Storeys read from the drawings become the finishes plan and the building's massing. Keys follow the prototype
 // (G ground, M mezzanine, F first...).
 export function buildPlan(floors: FloorRead[]) {
+  const keys: string[] = [];
   const usable = floors
     .map((f) => ({ ...f, rooms: f.rooms.filter((r) => r.type !== "void" && [r.x0, r.x1, r.y0, r.y1].every(Number.isFinite) && Math.abs(r.x1 - r.x0) > 0.3 && Math.abs(r.y1 - r.y0) > 0.3) }))
     .filter((f) => f.rooms.length)
@@ -107,7 +111,8 @@ export function buildPlan(floors: FloorRead[]) {
   const plan: Record<string, { name: string; level: string; rooms: { r: number[]; id: string; name: string; type: string; group: string; enclosed: boolean }[] }> = {};
   usable.forEach((f, i) => {
     const ids = new Set<string>();
-    plan[keyOf(f.name, i)] = {
+    const key = keyOf(f.name, i); keys.push(key);
+    plan[key] = {
       name: f.name, level: `${bases[i] >= 0 ? "+" : ""}${bases[i].toFixed(2)}`,
       rooms: f.rooms.map((r) => {
         const base = r.name.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 16) || "room";
@@ -120,8 +125,12 @@ export function buildPlan(floors: FloorRead[]) {
   });
   const all = Object.values(plan).flatMap((f) => f.rooms.map((r) => r.r));
   const box = [Math.min(...all.map((r) => r[0])), Math.max(...all.map((r) => r[1])), Math.min(...all.map((r) => r[2])), Math.max(...all.map((r) => r[3]))];
+  const openings: Opening[] = usable.flatMap((f, i) => (f.openings ?? []).flatMap((o) => {
+    const w = [o.x0, o.y0, o.x1, o.y1].every(Number.isFinite) ? onWall(box as [number, number, number, number], o.x0, o.y0, o.x1, o.y1) : null;
+    return w ? [{ id: newId(), kind: o.kind, floor: keys[i], at: r2(w.at), width: r2(w.width), wall: w.wall }] : [];
+  }));
   return {
-    plan,
+    plan, openings,
     floors: Object.values(plan).map((f) => f.rooms.filter((r) => !["balcony", "terrace"].includes(r.type)).map((r) => ({ r: r.r }))),
     levels: { bases: bases.map(r2), heights: heights.map(r2), slab: 0.3 },
     box,
@@ -261,6 +270,8 @@ export async function readDocument(supabase: SupabaseClient, documentId: string,
       levels: read.levels.bases.length >= built.floors.length ? { bases: read.levels.bases, heights: read.levels.heights.length ? read.levels.heights : built.levels.heights, slab: 0.3 } : built.levels,
       planFrom: doc.id,
     };
+    const prevInterior = (before as { interior?: InteriorSetup }).interior;
+    if (built.openings.length && prevInterior?.source !== "hand") site = { ...site, interior: { openings: built.openings, source: "traced" } };
     patch.site = site;
     patch.plan = built.plan;
     patch.model_mode = "Full model";

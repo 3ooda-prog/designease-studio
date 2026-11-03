@@ -10,3 +10,13 @@
 .int-lab { position: absolute; left: 0; top: 0; pointer-events: none; white-space: nowrap; font-size: 11px; line-height: 1; padding: 4px 7px; border-radius: 6px; color: var(--ink); background: color-mix(in srgb, var(--surface) 88%, transparent); box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
 .interior-mode .hero { display: none; }
 @media (max-width: 700px) { .ihero-ui p { display: none; } }
+.ihero-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+/* editing doors, windows and shopfront glazing */
+.ied { position: absolute; right: clamp(16px, 4vw, 48px); top: 26px; width: min(380px, calc(100% - 32px)); max-height: calc(100% - 110px); overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(8px); }
+.ied .seg { flex-wrap: wrap; }
+.ied p { font-size: 13px; color: var(--ink-2); margin: 0; background: none; }
+.ied p b { color: var(--ok); font-weight: 500; }
+.ied-w { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.ied-w input { width: 64px; font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); }
+.ied ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.ied li { display: flex; justify-content: space-between; gap: 8px; color: var(--ink); }

@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { clampOpening, DEFAULT_WIDTH, estimatedOpenings, newId, OPENING_LABEL, type Box, type InteriorSetup, type Opening, type OpeningKind, type Side } from "@/lib/openings";
 import "./interior.css";
 
 // The space itself for interior projects: a cutaway of the unit with the walls nearest the viewer lowered, open
@@ -12,17 +13,56 @@ import "./interior.css";
 type Room = { r: [number, number, number, number]; id: string; name: string; type: string; enclosed?: boolean };
 type Floor = { name: string; level: string; rooms: Room[] };
 type Levels = { bases: number[]; heights: number[]; slab?: number };
-type Props = { name: string; plan: Record<string, Floor>; levels?: Levels; choices?: Record<string, string>; cat?: unknown[][]; shopfront?: "top" | "bottom" | "left" | "right" | null };
+type Props = { name: string; plan: Record<string, Floor>; levels?: Levels; choices?: Record<string, string>; cat?: unknown[][]; projectId?: string; setup?: InteriorSetup | null; editable?: boolean };
+type Tool = OpeningKind | "remove";
 
 const ENCLOSED = new Set(["bath", "wc", "store", "laundry", "maid", "office", "bedroom", "dress"]);
 const TINT: Record<string, number> = { cafe: 0xd9c9b0, retail: 0xdcd2c2, living: 0xd9cdb9, dining: 0xd9cdb9, lobby: 0xd3cabd, entry: 0xd3cabd, stair: 0xc4b9ab, bath: 0xdedcd6, wc: 0xdedcd6, store: 0xcbc2b5, office: 0xd6cfc4, kitchen: 0xd8d4cc };
 const lv = (s: string) => parseFloat(s.replace(/[^\d.+-]/g, "")) || 0;
 
-export default function InteriorView({ name, plan, levels, choices = {}, cat = [], shopfront = null }: Props) {
+export default function InteriorView({ name, plan, levels, choices = {}, cat = [], projectId, setup = null, editable = false }: Props) {
   const box = useRef<HTMLDivElement>(null);
-  const floors = Object.entries(plan).filter(([, f]) => f.rooms?.length).sort((a, b) => lv(a[1].level) - lv(b[1].level));
+  const floors = useMemo(() => Object.entries(plan).filter(([, f]) => f.rooms?.length).sort((a, b) => lv(a[1].level) - lv(b[1].level)), [plan]);
+  // the unit's outline: the box around every room on every storey
+  const outline = useMemo<Box>(() => {
+    const all = floors.flatMap(([, f]) => f.rooms.map((r) => r.r));
+    return [Math.min(...all.map((r) => r[0])), Math.max(...all.map((r) => r[1])), Math.min(...all.map((r) => r[2])), Math.max(...all.map((r) => r[3]))];
+  }, [floors]);
   const [show, setShow] = useState<string>("all");
-  const api = useRef<{ show(k: string): void } | null>(null);
+  const [ops, setOps] = useState<Opening[]>(() => setup?.openings ?? estimatedOpenings(floors[0]?.[1].rooms ?? [], outline, floors[0]?.[0] ?? "G"));
+  const [source, setSource] = useState(setup?.source ?? "estimated");
+  const [editing, setEditing] = useState(false);
+  const [tool, setTool] = useState<Tool>("door");
+  const [width, setWidth] = useState(String(DEFAULT_WIDTH.door));
+  const [saved, setSaved] = useState("");
+  const api = useRef<{ show(k: string): void; setEditing(v: boolean): void } | null>(null);
+  const view = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
+  const onWall = useRef<(hit: { side: Side; floor: string; along: number; id?: string }) => void>(() => {});
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // a person's change is saved shortly after the last click, and marks the openings as set by hand
+  function change(next: Opening[]) {
+    setOps(next); setSource("hand");
+    if (!projectId) return;
+    setSaved("Saving…");
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(async () => {
+      const r = await fetch(`/api/projects/${projectId}/openings`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ openings: next }) });
+      setSaved(r.ok ? "Saved" : "Couldn't save. Check you're signed in.");
+    }, 600);
+  }
+  useEffect(() => {
+    onWall.current = ({ side, floor, along, id }) => {
+      if (tool === "remove") {
+        const hit = ops.find((o) => o.id === id) ?? ops.find((o) => o.wall === side && o.floor === floor && along >= o.at && along <= o.at + o.width && o.kind !== "shopfront")
+          ?? ops.find((o) => o.wall === side && o.floor === floor && along >= o.at && along <= o.at + o.width);
+        if (hit) change(ops.filter((o) => o !== hit));
+        return;
+      }
+      const w = Math.max(0.3, Number(width) || DEFAULT_WIDTH[tool]);
+      change([...ops, clampOpening({ id: newId(), kind: tool, wall: side, floor, at: along - w / 2, width: w }, outline)]);
+    };
+  });
 
   useEffect(() => {
     const host = box.current!;
@@ -39,8 +79,7 @@ export default function InteriorView({ name, plan, levels, choices = {}, cat = [
     const bases = floors.map(([, f], i) => levels?.bases?.[i] ?? lv(f.level));
     const heights = floors.map((_, i) => levels?.heights?.[i] ?? 3.2);
     const top = Math.max(...bases.map((b, i) => b + heights[i]));
-    const all = floors.flatMap(([, f]) => f.rooms.map((r) => r.r));
-    const [X0, X1, Y0, Y1] = [Math.min(...all.map((r) => r[0])), Math.max(...all.map((r) => r[1])), Math.min(...all.map((r) => r[2])), Math.max(...all.map((r) => r[3]))];
+    const [X0, X1, Y0, Y1] = outline;
     const cx = (X0 + X1) / 2, cy = (Y0 + Y1) / 2, span = Math.max(X1 - X0, Y1 - Y0);
     const P = (x: number, y: number) => new THREE.Vector3(x - cx, 0, y - cy);   // drawing y (down the sheet) is +Z, toward the viewer
 
@@ -69,38 +108,68 @@ export default function InteriorView({ name, plan, levels, choices = {}, cat = [
     ground.rotation.x = -Math.PI / 2; ground.position.y = -0.02; ground.receiveShadow = true; scene.add(ground);
     boxAt(X1 - X0 + 0.4, 0.2, Y1 - Y0 + 0.4, 0, -0.1, 0, mat(dark ? 0x4a4540 : 0xcfc8bd), scene);
 
-    // shell walls, one per side, lowered when they face the viewer so the inside stays visible
+    // shell walls: a group per side (lowered when it faces the viewer so the inside stays visible), and on each side a
+    // band per storey cut by that storey's doors, windows and shopfront
     const wallM = mat(dark ? 0xbdb5aa : 0xf4f0ea, { roughness: 0.9 });
     const glassM = new THREE.MeshPhysicalMaterial({ color: 0xcfe0e6, transparent: true, opacity: 0.28, roughness: 0.05, metalness: 0, transmission: 0.6 });
     const frameM = mat(0x2b2926, { roughness: 0.5, metalness: 0.4 });
-    // the shopfront: given, or the side nearest the reception / entrance
-    const ent = floors[0][1].rooms.find((r) => /recep|entr|lobby|foyer|counter/i.test(r.name)) ?? floors[0][1].rooms[0];
-    const ec = [(ent.r[0] + ent.r[1]) / 2, (ent.r[2] + ent.r[3]) / 2];
-    const dist = { top: ec[1] - Y0, bottom: Y1 - ec[1], left: ec[0] - X0, right: X1 - ec[0] };
-    const front = shopfront ?? (Object.entries(dist).sort((a, b) => a[1] - b[1])[0][0] as "top" | "bottom" | "left" | "right");
-    const sides = {
+    const sides: Record<Side, { len: number; at: THREE.Vector3; rot: number; n: THREE.Vector3 }> = {
       top: { len: X1 - X0, at: P(cx, Y0 - 0.1), rot: 0, n: new THREE.Vector3(0, 0, -1) },
       bottom: { len: X1 - X0, at: P(cx, Y1 + 0.1), rot: 0, n: new THREE.Vector3(0, 0, 1) },
       left: { len: Y1 - Y0, at: P(X0 - 0.1, cy), rot: Math.PI / 2, n: new THREE.Vector3(-1, 0, 0) },
       right: { len: Y1 - Y0, at: P(X1 + 0.1, cy), rot: Math.PI / 2, n: new THREE.Vector3(1, 0, 0) },
-    } as const;
+    };
     const walls: { g: THREE.Group; n: THREE.Vector3 }[] = [];
-    for (const [k, s] of Object.entries(sides)) {
-      const g = new THREE.Group(); g.position.copy(s.at); g.rotation.y = s.rot; scene.add(g);
-      if (k === front) {
-        // glazing in 1.2 m bays with a 1.2 m door opening at the entrance zone, a solid band above
-        const bays = Math.max(2, Math.round(s.len / 1.2)), bw = s.len / bays, glazeH = Math.min(3.4, heights[0]);
-        const doorAt = k === "top" || k === "bottom" ? ec[0] - cx : ec[1] - cy;
-        for (let i = 0; i <= bays; i++) boxAt(0.06, glazeH, 0.12, -s.len / 2 + i * bw, glazeH / 2, 0, frameM, g);
-        for (let i = 0; i < bays; i++) {
-          const mid = -s.len / 2 + (i + 0.5) * bw;
-          if (Math.abs(mid - (k === "left" || k === "right" ? -doorAt : doorAt)) < bw / 2) continue; // the doorway
-          const p = new THREE.Mesh(new THREE.PlaneGeometry(bw - 0.06, glazeH), glassM); p.position.set(mid, glazeH / 2, 0); g.add(p);
+    const pick: THREE.Object3D[] = [];
+    for (const k of Object.keys(sides) as Side[]) {
+      const sd = sides[k];
+      const g = new THREE.Group(); g.position.copy(sd.at); g.rotation.y = sd.rot; scene.add(g);
+      // side walls are turned a quarter, so along the wall runs against their local x
+      const loc = (a: number) => (k === "left" || k === "right" ? sd.len / 2 - a : a - sd.len / 2);
+      const ext = k === "top" || k === "bottom" ? 0.2 : 0;   // top and bottom run past the corners to close them
+      floors.forEach(([fk], i) => {
+        const y0 = bases[i], y1 = i + 1 < floors.length ? bases[i + 1] : top, h = y1 - y0;
+        const piece = (a0: number, a1: number, b0: number, b1: number, m: THREE.Material, id?: string, depth = 0.2) => {
+          if (a1 - a0 < 0.02 || b1 - b0 < 0.02) return null;
+          const p = boxAt(a1 - a0, b1 - b0, depth, loc((a0 + a1) / 2), (b0 + b1) / 2, 0, m, g);
+          p.userData = { side: k, floor: fk, id }; pick.push(p); return p;
+        };
+        const here = ops.filter((o) => o.wall === k && o.floor === fk).map((o) => clampOpening(o, outline));
+        const fronts = here.filter((o) => o.kind === "shopfront");
+        const within = (o: Opening) => fronts.some((sf) => o.at >= sf.at - 0.01 && o.at + o.width <= sf.at + sf.width + 0.01);
+        const cuts = [...fronts, ...here.filter((o) => o.kind !== "shopfront" && !within(o))].sort((p, q) => p.at - q.at);
+        let from = -ext;
+        for (const o of cuts) { piece(from, Math.max(from, o.at), y0, y1, wallM); from = Math.max(from, o.at + o.width); }
+        piece(from, sd.len + ext, y0, y1, wallM);
+        for (const o of cuts) {
+          const a0 = o.at, a1 = o.at + o.width;
+          if (o.kind === "door" || o.kind === "opening") {
+            const head = Math.min(o.kind === "door" ? 2.2 : 2.4, h - 0.1);
+            piece(a0, a1, y0 + head, y1, wallM, o.id);
+            if (o.kind === "door") { piece(a0, a0 + 0.05, y0, y0 + head, frameM, o.id, 0.24); piece(a1 - 0.05, a1, y0, y0 + head, frameM, o.id, 0.24); piece(a0, a1, y0 + head - 0.05, y0 + head, frameM, o.id, 0.24); }
+          } else if (o.kind === "window") {
+            const sill = 0.9, head = Math.min(2.2, h - 0.2);
+            piece(a0, a1, y0, y0 + sill, wallM, o.id); piece(a0, a1, y0 + head, y1, wallM, o.id);
+            piece(a0, a1, y0 + sill, y0 + sill + 0.05, frameM, o.id, 0.24); piece(a0, a1, y0 + head - 0.05, y0 + head, frameM, o.id, 0.24);
+            const gl = new THREE.Mesh(new THREE.PlaneGeometry(o.width, head - sill), glassM); gl.position.set(loc((a0 + a1) / 2), y0 + (sill + head) / 2, 0); gl.userData = { side: k, floor: fk, id: o.id }; g.add(gl); pick.push(gl);
+          } else {
+            // shopfront: glazing in bays of about 1.2 m up to a transom, solid wall above; doors inside it stay open
+            const glazeTop = Math.min(h - 0.15, 3.4);
+            piece(a0, a1, y0 + glazeTop, y1, wallM, o.id);
+            piece(a0, a1, y0 + glazeTop - 0.08, y0 + glazeTop, frameM, o.id, 0.14); piece(a0, a1, y0, y0 + 0.08, frameM, o.id, 0.14);
+            const doors = here.filter((d) => d.kind !== "shopfront" && within(d) && d.at >= a0 - 0.01 && d.at + d.width <= a1 + 0.01);
+            const bays = Math.max(1, Math.round(o.width / 1.2)), bw = o.width / bays;
+            for (let n = 0; n <= bays; n++) piece(a0 + n * bw - 0.03, a0 + n * bw + 0.03, y0, y0 + glazeTop, frameM, o.id, 0.12);
+            for (let n = 0; n < bays; n++) {
+              const m0 = a0 + n * bw, m1 = m0 + bw;
+              if (doors.some((d) => d.at < m1 - 0.05 && d.at + d.width > m0 + 0.05)) continue;
+              const gl = new THREE.Mesh(new THREE.PlaneGeometry(bw - 0.06, glazeTop - 0.16), glassM); gl.position.set(loc((m0 + m1) / 2), y0 + glazeTop / 2, 0); gl.userData = { side: k, floor: fk, id: o.id }; g.add(gl); pick.push(gl);
+            }
+            for (const d of doors) { piece(d.at, d.at + 0.06, y0, y0 + 2.3, frameM, d.id, 0.2); piece(d.at + d.width - 0.06, d.at + d.width, y0, y0 + 2.3, frameM, d.id, 0.2); piece(d.at, d.at + d.width, y0 + 2.25, y0 + 2.3, frameM, d.id, 0.2); }
+          }
         }
-        boxAt(s.len, 0.08, 0.14, 0, glazeH, 0, frameM, g);
-        if (top - glazeH > 0.1) boxAt(s.len, top - glazeH, 0.2, 0, glazeH + (top - glazeH) / 2, 0, wallM, g);
-      } else boxAt(s.len + 0.4, top, 0.2, 0, top / 2, 0, wallM, g);
-      walls.push({ g, n: s.n });
+      });
+      walls.push({ g, n: sd.n });
     }
 
     // storeys
@@ -157,20 +226,35 @@ export default function InteriorView({ name, plan, levels, choices = {}, cat = [
     });
 
     const cam = new THREE.PerspectiveCamera(36, 1, 0.1, span * 20);
-    cam.position.set(-span * 0.85, top + span * 0.75, span * 1.15);
+    cam.position.copy(view.current?.pos ?? new THREE.Vector3(-span * 0.85, top + span * 0.75, span * 1.15));
     const ctl = new OrbitControls(cam, R.domElement);
-    ctl.target.set(0, top * 0.3, 0); ctl.enableDamping = true; ctl.maxPolarAngle = Math.PI * 0.49; ctl.minDistance = 3; ctl.maxDistance = span * 4;
+    ctl.target.copy(view.current?.target ?? new THREE.Vector3(0, top * 0.3, 0)); ctl.enableDamping = true; ctl.maxPolarAngle = Math.PI * 0.49; ctl.minDistance = 3; ctl.maxDistance = span * 4;
 
     const resize = () => { const w = host.clientWidth, hh = host.clientHeight; R.setSize(w, hh, false); cam.aspect = w / hh; cam.updateProjectionMatrix(); };
     const ro = new ResizeObserver(resize); ro.observe(host); resize();
     const v = new THREE.Vector3(), dir = new THREE.Vector3();
-    let visible = "all", raf = 0;
+    let visible = "all", raf = 0, edit = false, downAt = [0, 0];
+    const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+    const down = (e: PointerEvent) => { downAt = [e.clientX, e.clientY]; };
+    const up = (e: PointerEvent) => {
+      if (!edit || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
+      const rc = R.domElement.getBoundingClientRect();
+      ndc.set(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
+      ray.setFromCamera(ndc, cam);
+      const hit = ray.intersectObjects(pick.filter((o) => o.parent?.scale.y && o.parent.scale.y > 0.5), false)[0];
+      if (!hit) return;
+      const { side, floor, id } = hit.object.userData as { side: Side; floor: string; id?: string };
+      const x = hit.point.x + cx, y = hit.point.z + cy;
+      onWall.current({ side, floor, id, along: side === "top" || side === "bottom" ? x - X0 : y - Y0 });
+    };
+    R.domElement.addEventListener("pointerdown", down);
+    R.domElement.addEventListener("pointerup", up);
     const tick = () => {
       raf = requestAnimationFrame(tick);
       ctl.update();
       // cutaway: walls whose outside faces the camera drop to a low stub
       dir.copy(cam.position).sub(ctl.target).setY(0).normalize();
-      for (const w of walls) { const facing = w.n.dot(dir) > 0.25; const s = facing ? 0.12 : 1; w.g.scale.y += (s - w.g.scale.y) * 0.18; }
+      for (const w of walls) { const facing = !edit && w.n.dot(dir) > 0.25; const s = facing ? 0.12 : 1; w.g.scale.y += (s - w.g.scale.y) * 0.18; }
       R.render(scene, cam);
       const W = host.clientWidth, H = host.clientHeight;
       for (const l of labels) {
@@ -189,17 +273,22 @@ export default function InteriorView({ name, plan, levels, choices = {}, cat = [
         const idx = floors.findIndex(([fk]) => fk === k);
         floors.forEach(([fk], i) => { groups[fk].visible = k === "all" || i <= idx; });
       },
+      setEditing(on) { edit = on; R.domElement.style.cursor = on ? "crosshair" : ""; },
     };
+    api.current.show(visible);
     return () => {
+      view.current = { pos: cam.position.clone(), target: ctl.target.clone() };
       cancelAnimationFrame(raf); ro.disconnect(); ctl.dispose(); env.dispose();
+      R.domElement.removeEventListener("pointerdown", down); R.domElement.removeEventListener("pointerup", up);
       scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); const mt = m.material as THREE.Material | THREE.Material[] | undefined; (Array.isArray(mt) ? mt : mt ? [mt] : []).forEach((x) => x.dispose()); });
       R.dispose(); host.replaceChildren(); api.current = null;
     };
-    // the plan is fixed for the life of the page; choices change through the plan below and repaint on reload
+    // rebuilt when the openings change; finish choices change through the plan below and repaint on reload
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plan, levels, shopfront]);
+  }, [floors, outline, levels, ops]);
 
-  useEffect(() => { api.current?.show(show); }, [show]);
+  useEffect(() => { api.current?.show(show); }, [show, ops]);
+  useEffect(() => { api.current?.setEditing(editing); }, [editing, ops]);
 
   return (
     <section className="ihero" aria-label={`3D view inside ${name}. Drag to turn it.`}>
@@ -208,8 +297,21 @@ export default function InteriorView({ name, plan, levels, choices = {}, cat = [
         <div>
           <div className="kicker">The space</div>
           <h2>{name}</h2>
-          <p>Traced from the floor plans. The walls nearest you drop away so you can see in; the shopfront is placed at the entrance and can be moved once doors are added.</p>
+          <p>{source === "estimated" ? "Traced from the floor plans. The shopfront is an estimate at the entrance: set the real doors, windows and glazing with the button below." : source === "traced" ? "Traced from the floor plans, doors and glazing included. The walls nearest you drop away so you can see in." : "Traced from the floor plans, with doors and glazing as set by the studio. The walls nearest you drop away so you can see in."}</p>
         </div>
+        {editing && (
+          <div className="ied">
+            <div className="seg" role="group" aria-label="What to add">
+              {(Object.keys(OPENING_LABEL) as OpeningKind[]).map((k) => <button key={k} type="button" aria-pressed={tool === k} onClick={() => { setTool(k); setWidth(String(DEFAULT_WIDTH[k])); }}>{OPENING_LABEL[k]}</button>)}
+              <button type="button" aria-pressed={tool === "remove"} onClick={() => setTool("remove")}>Remove</button>
+            </div>
+            {tool !== "remove" && <label className="ied-w"><span>Width</span><input value={width} onChange={(e) => setWidth(e.target.value)} inputMode="decimal" aria-label="Width in metres" /> m</label>}
+            <p>{tool === "remove" ? "Click a door, window or glazing to remove it." : `Click a wall to add ${OPENING_LABEL[tool].toLowerCase()} there. Walls stay up while you edit; turn the view to reach the far side.`}{saved && <b> {saved}</b>}</p>
+            <ul>{ops.map((o) => <li key={o.id}><span>{OPENING_LABEL[o.kind]}, {o.wall} wall{floors.length > 1 ? `, ${plan[o.floor]?.name.replace(/\s+floor$/i, "") ?? o.floor}` : ""}, {o.width.toFixed(1)} m</span><button type="button" className="linkb" onClick={() => change(ops.filter((x) => x !== o))} aria-label={`Remove ${OPENING_LABEL[o.kind]}`}>Remove</button></li>)}</ul>
+          </div>
+        )}
+        <div className="ihero-bar">
+        {editable && <button type="button" className="btn sm" aria-pressed={editing} onClick={() => setEditing((e) => !e)}>{editing ? "Done" : "Doors and shopfront"}</button>}
         {floors.length > 1 && (
           <div className="seg" role="group" aria-label="Show storeys">
             {/* a storey shows itself and everything below it, so the top one is the whole space */}
@@ -219,6 +321,7 @@ export default function InteriorView({ name, plan, levels, choices = {}, cat = [
             })}
           </div>
         )}
+        </div>
       </div>
     </section>
   );

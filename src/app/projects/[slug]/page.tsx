@@ -35,7 +35,8 @@ async function Project({ params }: { params: PageProps<"/projects/[slug]">["para
       {data.hasPlan
         ? <>
             {/* interior projects open on the space itself; the build-stage hero is for buildings */}
-            {p.scope === "interior" && <InteriorView name={p.name} plan={data.engine.plan as never} levels={(data.engine.site as { levels?: never }).levels} choices={data.engine.choices} cat={data.engine.cat as unknown[][]} />}
+            {p.scope === "interior" && <InteriorView name={p.name} plan={data.engine.plan as never} levels={(data.engine.site as { levels?: never }).levels} choices={data.engine.choices} cat={data.engine.cat as unknown[][]}
+              projectId={p.id} setup={(data.engine.site as { interior?: never }).interior ?? null} editable={data.profile?.role !== "client"} />}
             <div className={p.scope === "interior" ? "interior-mode" : undefined}><ProjectView projectId={p.id} engine={data.engine} markup={data.markup} productIds={data.productIds} /></div><div className="wrap" style={{ paddingBottom: 48 }}><DocumentsDrop projectId={p.id} phase={p.phase} unread={data.unreadDocs} readable={data.readableDocs} /></div></>
         : <LiteView projectId={p.id} unread={data.unreadDocs} readable={data.readableDocs}
             project={{ name: p.name, place: p.place, landClass: p.land_class, phase: p.phase, stageNow: p.stage_now, isSample: p.is_sample, mode: p.model_mode, note3d: p.note_3d }}
