@@ -191,7 +191,9 @@ export async function readArea(supabase: SupabaseClient, origin: LatLng, radius 
   // everything the shared map holds in the box, the studio's own buildings included
   const b = boxAround(origin, radius), rb = boxAround(origin, radius + 60), pb = boxAround(origin, PLACE_R);
   const [{ data: bs, error: be }, { data: rs, error: re }, { data: ps }] = await Promise.all([
-    supabase.from("map_buildings").select("id, source, name, kind, levels, height, estimated, outline").lte("min_lat", b.maxLat).gte("max_lat", b.minLat).lte("min_lng", b.maxLng).gte("max_lng", b.minLng).limit(3000),
+    // no building runs more than ~1.3 km north to south (the longest footprint is ~800 m), so bounding min_lat from
+    // below too keeps the index scan to the area instead of half the country
+    supabase.from("map_buildings").select("id, source, name, kind, levels, height, estimated, outline").gte("min_lat", b.minLat - 0.012).lte("min_lat", b.maxLat).gte("max_lat", b.minLat).lte("min_lng", b.maxLng).gte("max_lng", b.minLng).limit(3000),
     supabase.from("map_roads").select("osm_id, name, kind, width, line").lte("min_lat", rb.maxLat).gte("max_lat", rb.minLat).lte("min_lng", rb.maxLng).gte("max_lng", rb.minLng).limit(2000),
     supabase.from("map_places").select("osm_id, name, kind, lat, lng").gte("lat", pb.minLat).lte("lat", pb.maxLat).gte("lng", pb.minLng).lte("lng", pb.maxLng).limit(1000),
   ]);
