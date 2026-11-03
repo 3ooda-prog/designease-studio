@@ -313,7 +313,9 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
       cancelAnimationFrame(raf); ro.disconnect(); ctl.dispose(); env.dispose();
       R.domElement.removeEventListener("pointerdown", down); R.domElement.removeEventListener("pointerup", up);
       scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); const mt = m.material as THREE.Material | THREE.Material[] | undefined; (Array.isArray(mt) ? mt : mt ? [mt] : []).forEach((x) => x.dispose()); });
-      R.dispose(); host.replaceChildren(); api.current = null;
+      // hand the canvas back at once: browsers allow only a handful of live 3D canvases per page, and this one is
+      // rebuilt on every edit
+      R.dispose(); R.forceContextLoss(); host.replaceChildren(); api.current = null;
     };
     // rebuilt when the openings change; finish choices change through the plan below and repaint on reload
     // eslint-disable-next-line react-hooks/exhaustive-deps

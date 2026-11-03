@@ -260,7 +260,9 @@ function AreaScene({ ctx, season, hour, picking, onPick, overlay, draft }: { ctx
     return () => {
       cancelAnimationFrame(raf); ro.disconnect(); ctl.dispose(); R.domElement.removeEventListener("pointerup", click); R.domElement.removeEventListener("pointerdown", down);
       scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); const mat = m.material as THREE.Material | THREE.Material[] | undefined; (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((x) => x.dispose()); });
-      R.dispose(); host.replaceChildren(); api.current = null;
+      // hand the canvas back at once: browsers allow only a handful of live 3D canvases per page, and this one is
+      // rebuilt on every edit
+      R.dispose(); R.forceContextLoss(); host.replaceChildren(); api.current = null;
     };
   }, [ctx]);
 
