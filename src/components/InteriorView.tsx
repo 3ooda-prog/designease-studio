@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { clampOpening, DEFAULT_WIDTH, estimatedOpenings, newId, OPENING_LABEL, type Box, type InteriorSetup, type Opening, type OpeningKind, type Side } from "@/lib/openings";
+import { scalePlan, type Plan } from "@/lib/rooms";
+import RoomList from "./RoomList";
 import "./interior.css";
 
 // The space itself for interior projects: a cutaway of the unit with the walls nearest the viewer lowered, open
@@ -20,8 +22,9 @@ const ENCLOSED = new Set(["bath", "wc", "store", "laundry", "maid", "office", "b
 const TINT: Record<string, number> = { cafe: 0xd9c9b0, retail: 0xdcd2c2, living: 0xd9cdb9, dining: 0xd9cdb9, lobby: 0xd3cabd, entry: 0xd3cabd, stair: 0xc4b9ab, bath: 0xdedcd6, wc: 0xdedcd6, store: 0xcbc2b5, office: 0xd6cfc4, kitchen: 0xd8d4cc };
 const lv = (s: string) => parseFloat(s.replace(/[^\d.+-]/g, "")) || 0;
 
-export default function InteriorView({ name, plan, levels, choices = {}, cat = [], projectId, setup = null, editable = false }: Props) {
+export default function InteriorView({ name, plan: givenPlan, levels, choices = {}, cat = [], projectId, setup = null, editable = false }: Props) {
   const box = useRef<HTMLDivElement>(null);
+  const [plan, setPlan] = useState<Record<string, Floor>>(givenPlan);
   const floors = useMemo(() => Object.entries(plan).filter(([, f]) => f.rooms?.length).sort((a, b) => lv(a[1].level) - lv(b[1].level)), [plan]);
   // the unit's outline: the box around every room on every storey
   const outline = useMemo<Box>(() => {
@@ -31,11 +34,16 @@ export default function InteriorView({ name, plan, levels, choices = {}, cat = [
   const [show, setShow] = useState<string>("all");
   const [ops, setOps] = useState<Opening[]>(() => setup?.openings ?? estimatedOpenings(floors[0]?.[1].rooms ?? [], outline, floors[0]?.[0] ?? "G"));
   const [source, setSource] = useState(setup?.source ?? "estimated");
-  const [editing, setEditing] = useState(false);
+  const [panel, setPanel] = useState<null | "openings" | "rooms">(null);
+  const editing = panel === "openings";
+  const [sel, setSel] = useState<{ floor: string; id: string } | null>(null);
+  const [roomsSaved, setRoomsSaved] = useState("");
+  const roomTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onRoom = useRef((floor: string, id: string) => setSel({ floor, id }));
   const [tool, setTool] = useState<Tool>("door");
   const [width, setWidth] = useState(String(DEFAULT_WIDTH.door));
   const [saved, setSaved] = useState("");
-  const api = useRef<{ show(k: string): void; setEditing(v: boolean): void } | null>(null);
+  const api = useRef<{ show(k: string): void; setMode(m: "view" | "openings" | "rooms"): void; select(key: string | null): void } | null>(null);
   const view = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
   const onWall = useRef<(hit: { side: Side; floor: string; along: number; id?: string }) => void>(() => {});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -50,6 +58,19 @@ export default function InteriorView({ name, plan, levels, choices = {}, cat = [
       const r = await fetch(`/api/projects/${projectId}/openings`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ openings: next }) });
       setSaved(r.ok ? "Saved" : "Couldn't save. Check you're signed in.");
     }, 600);
+  }
+  // the room list's changes: shown at once, saved shortly after the last edit, marked as checked by the studio
+  function changeRooms(next: Plan, nextOps?: Opening[]) {
+    setPlan(next as Record<string, Floor>);
+    if (nextOps) { setOps(nextOps); setSource("hand"); }
+    if (!projectId) return;
+    setRoomsSaved("Saving…");
+    if (roomTimer.current) clearTimeout(roomTimer.current);
+    roomTimer.current = setTimeout(async () => {
+      const r = await fetch(`/api/projects/${projectId}/rooms`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ plan: next, ...(nextOps ? { openings: nextOps } : {}) }) });
+      const j = await r.json().catch(() => ({}));
+      setRoomsSaved(r.ok ? "Saved" : j.error ?? "Couldn't save. Check you're signed in.");
+    }, 700);
   }
   useEffect(() => {
     onWall.current = ({ side, floor, along, id }) => {
@@ -174,6 +195,7 @@ export default function InteriorView({ name, plan, levels, choices = {}, cat = [
 
     // storeys
     const groups: Record<string, THREE.Group> = {};
+    const roomPick: THREE.Object3D[] = [], roomMesh: Record<string, THREE.Mesh> = {};
     const labels: { el: HTMLSpanElement; p: THREE.Vector3; f: string; covered: boolean }[] = [];
     floors.forEach(([fk, f], i) => {
       const g = new THREE.Group(); groups[fk] = g; scene.add(g);
@@ -197,11 +219,13 @@ export default function InteriorView({ name, plan, levels, choices = {}, cat = [
         const [x0, x1, y0, y1] = r.r, w = x1 - x0, d = y1 - y0, c = P((x0 + x1) / 2, (y0 + y1) / 2);
         // joinery strips (a cabinet run drawn as a room) become a block, not a room
         if (Math.min(w, d) < 1 && !/stair/i.test(r.type)) {
-          boxAt(w, 2.2, d, c.x, base + 1.1, c.z, mat(0xa47f5c, { roughness: 0.6 }), g);
+          const j = boxAt(w, 2.2, d, c.x, base + 1.1, c.z, mat(0xa47f5c, { roughness: 0.6 }), g);
+          j.userData = { floor: fk, room: r.id }; roomPick.push(j); roomMesh[`${fk}:${r.id}`] = j;
           continue;
         }
         const fl = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.04, d - 0.04), mat(finishOf(fk, r.id) ?? TINT[r.type] ?? 0xd6ccbd, { roughness: 0.55 }));
         fl.rotation.x = -Math.PI / 2; fl.position.set(c.x, base + 0.012, c.z); fl.receiveShadow = true; g.add(fl);
+        fl.userData = { floor: fk, room: r.id }; roomPick.push(fl); roomMesh[`${fk}:${r.id}`] = fl;
         const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => P(x, y).setY(base + 0.02))), new THREE.LineBasicMaterial({ color: dark ? 0x8a8074 : 0x9b8e7c }));
         g.add(edge);
         if (r.enclosed ?? ENCLOSED.has(r.type)) {
@@ -233,14 +257,19 @@ export default function InteriorView({ name, plan, levels, choices = {}, cat = [
     const resize = () => { const w = host.clientWidth, hh = host.clientHeight; R.setSize(w, hh, false); cam.aspect = w / hh; cam.updateProjectionMatrix(); };
     const ro = new ResizeObserver(resize); ro.observe(host); resize();
     const v = new THREE.Vector3(), dir = new THREE.Vector3();
-    let visible = "all", raf = 0, edit = false, downAt = [0, 0];
+    let visible = "all", raf = 0, edit = false, roomsMode = false, downAt = [0, 0];
     const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
     const down = (e: PointerEvent) => { downAt = [e.clientX, e.clientY]; };
     const up = (e: PointerEvent) => {
-      if (!edit || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
+      if (!(edit || roomsMode) || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
       const rc = R.domElement.getBoundingClientRect();
       ndc.set(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
       ray.setFromCamera(ndc, cam);
+      if (roomsMode) {
+        const rh = ray.intersectObjects(roomPick.filter((o) => groups[(o.userData as { floor: string }).floor]?.visible), false)[0];
+        if (rh) onRoom.current(rh.object.userData.floor, rh.object.userData.room);
+        return;
+      }
       const hit = ray.intersectObjects(pick.filter((o) => o.parent?.scale.y && o.parent.scale.y > 0.5), false)[0];
       if (!hit) return;
       const { side, floor, id } = hit.object.userData as { side: Side; floor: string; id?: string };
@@ -273,7 +302,10 @@ export default function InteriorView({ name, plan, levels, choices = {}, cat = [
         const idx = floors.findIndex(([fk]) => fk === k);
         floors.forEach(([fk], i) => { groups[fk].visible = k === "all" || i <= idx; });
       },
-      setEditing(on) { edit = on; R.domElement.style.cursor = on ? "crosshair" : ""; },
+      setMode(m) { edit = m === "openings"; roomsMode = m === "rooms"; R.domElement.style.cursor = edit ? "crosshair" : roomsMode ? "pointer" : ""; },
+      select(key) {
+        for (const [k, m] of Object.entries(roomMesh)) { const mt = m.material as THREE.MeshStandardMaterial; mt.emissive.set(k === key ? 0xb5652a : 0x000000); mt.emissiveIntensity = k === key ? 0.45 : 0; }
+      },
     };
     api.current.show(visible);
     return () => {
@@ -287,8 +319,9 @@ export default function InteriorView({ name, plan, levels, choices = {}, cat = [
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [floors, outline, levels, ops]);
 
-  useEffect(() => { api.current?.show(show); }, [show, ops]);
-  useEffect(() => { api.current?.setEditing(editing); }, [editing, ops]);
+  useEffect(() => { api.current?.show(show); }, [show, ops, floors]);
+  useEffect(() => { api.current?.setMode(panel ?? "view"); }, [panel, ops, floors]);
+  useEffect(() => { api.current?.select(panel === "rooms" && sel ? `${sel.floor}:${sel.id}` : null); }, [panel, sel, ops, floors]);
 
   return (
     <section className="ihero" aria-label={`3D view inside ${name}. Drag to turn it.`}>
@@ -310,8 +343,14 @@ export default function InteriorView({ name, plan, levels, choices = {}, cat = [
             <ul>{ops.map((o) => <li key={o.id}><span>{OPENING_LABEL[o.kind]}, {o.wall} wall{floors.length > 1 ? `, ${plan[o.floor]?.name.replace(/\s+floor$/i, "") ?? o.floor}` : ""}, {o.width.toFixed(1)} m</span><button type="button" className="linkb" onClick={() => change(ops.filter((x) => x !== o))} aria-label={`Remove ${OPENING_LABEL[o.kind]}`}>Remove</button></li>)}</ul>
           </div>
         )}
+        {panel === "rooms" && (
+          <RoomList plan={plan as Plan} order={floors.map(([k]) => k)} outline={outline} saved={roomsSaved} sel={sel} setSel={setSel}
+            onChange={(p) => changeRooms(p)}
+            onScale={(w, l) => { const s2 = scalePlan(plan as Plan, ops, outline, w, l); changeRooms(s2.plan, s2.ops); }} />
+        )}
         <div className="ihero-bar">
-        {editable && <button type="button" className="btn sm" aria-pressed={editing} onClick={() => setEditing((e) => !e)}>{editing ? "Done" : "Doors and shopfront"}</button>}
+        {editable && <button type="button" className="btn sm" aria-pressed={panel === "rooms"} onClick={() => setPanel((p) => (p === "rooms" ? null : "rooms"))}>{panel === "rooms" ? "Done" : "Rooms"}</button>}
+        {editable && <button type="button" className="btn sm" aria-pressed={editing} onClick={() => setPanel((p) => (p === "openings" ? null : "openings"))}>{editing ? "Done" : "Doors and shopfront"}</button>}
         {floors.length > 1 && (
           <div className="seg" role="group" aria-label="Show storeys">
             {/* a storey shows itself and everything below it, so the top one is the whole space */}

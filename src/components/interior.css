@@ -20,3 +20,20 @@
 .ied-w input { width: 64px; font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); }
 .ied ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
 .ied li { display: flex; justify-content: space-between; gap: 8px; color: var(--ink); }
+/* the room list */
+.ied.rooms { gap: 12px; width: min(400px, calc(100% - 32px)); }
+.rl-size { display: flex; flex-direction: column; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.rl-size > div { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.rl-size b, .rl-head b { font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); font-weight: 600; }
+.rl-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
+.rl-floor ul { gap: 2px; }
+.rl-floor li { flex-direction: column; gap: 0; border-radius: 8px; }
+.rl-floor li.on { background: var(--sunk); }
+.rl-row { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; text-align: left; border: 0; background: none; color: var(--ink); font: inherit; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.rl-row:hover { background: var(--sunk); }
+.rl-row span { font-size: 13.5px; }
+.rl-row small { font-size: 12px; color: var(--ink-3); }
+.rl-edit { display: flex; flex-direction: column; gap: 8px; padding: 4px 8px 10px; }
+.rl-check { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--ink-2); }
+.rl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.rl-grid .ied-w span { min-width: 62px; }

@@ -1,0 +1,51 @@
+import { createClient } from "@/lib/supabase/server";
+import { ROOM_TYPES, type Plan } from "@/lib/rooms";
+import type { Opening } from "@/lib/openings";
+
+// Saves the room list as the studio checked it: the plan, the storeys' massing that follows from it, the outline when
+// the plot was only estimated from the rooms, and (after a size correction) the openings. The plan is marked as set
+// by hand, so reading the drawings again doesn't replace it. Row-level security decides who may change the project.
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+export async function POST(req: Request, ctx: RouteContext<"/api/projects/[id]/rooms">) {
+  const { id } = await ctx.params;
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return Response.json({ error: "Sign in first." }, { status: 401 });
+  const body = (await req.json()) as { plan: Plan; openings?: Opening[] };
+  const plan: Plan = {};
+  for (const [k, f] of Object.entries(body.plan ?? {}).slice(0, 8)) {
+    const rooms = (f?.rooms ?? []).slice(0, 80).flatMap((r) => {
+      const v = (r.r ?? []).map(Number);
+      if (v.length !== 4 || !v.every(Number.isFinite) || v[1] - v[0] < 0.2 || v[3] - v[2] < 0.2) return [];
+      const name = String(r.name ?? "Room").slice(0, 60) || "Room";
+      return [{ r: v.map(r2) as [number, number, number, number], id: String(r.id).slice(0, 24), name, group: name, type: (ROOM_TYPES as readonly string[]).includes(r.type) ? r.type : "other", enclosed: !!r.enclosed }];
+    });
+    if (rooms.length) plan[k.slice(0, 4)] = { name: String(f.name ?? k).slice(0, 40), level: String(f.level ?? "+0.00").slice(0, 10), rooms };
+  }
+  if (!Object.keys(plan).length) return Response.json({ error: "The plan needs at least one room." }, { status: 400 });
+
+  const { data: p } = await supabase.from("projects").select("site").eq("id", id).maybeSingle();
+  if (!p) return Response.json({ error: "Project not found." }, { status: 404 });
+  const { data: plotLayer } = await supabase.from("project_layers").select("status").eq("project_id", id).eq("layer", "plot").maybeSingle();
+  const site = { ...((p.site ?? {}) as Record<string, unknown>) };
+  // storeys lowest first, as the 3D stacks them
+  const lv = (s: string) => parseFloat(s.replace(/[^\d.+-]/g, "")) || 0;
+  const order = Object.entries(plan).sort((a, b) => lv(a[1].level) - lv(b[1].level));
+  site.floors = order.map(([, f]) => f.rooms.filter((r) => !["balcony", "terrace", "void"].includes(r.type)).map((r) => ({ r: r.r })));
+  if (!plotLayer || plotLayer.status === "estimated") {
+    const all = order.flatMap(([, f]) => f.rooms.map((r) => r.r));
+    const [x0, x1, y0, y1] = [Math.min(...all.map((r) => r[0])) - 1, Math.max(...all.map((r) => r[1])) + 1, Math.min(...all.map((r) => r[2])) - 1, Math.max(...all.map((r) => r[3])) + 1].map(r2);
+    site.plot = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  }
+  if (Array.isArray(body.openings)) site.interior = {
+    openings: body.openings.slice(0, 200).filter((o) => ["door", "window", "shopfront", "opening"].includes(o.kind) && ["top", "bottom", "left", "right"].includes(o.wall) && Number.isFinite(o.at) && Number.isFinite(o.width))
+      .map((o) => ({ id: String(o.id).slice(0, 20), kind: o.kind, wall: o.wall, floor: String(o.floor).slice(0, 8), at: r2(o.at), width: r2(o.width) })),
+    source: "hand",
+  };
+  site.planFrom = "hand";
+  const { error, count } = await supabase.from("projects").update({ plan, site, model_mode: "Full model" }, { count: "exact" }).eq("id", id);
+  if (error || !count) return Response.json({ error: error?.message ?? "You can't change this project." }, { status: 403 });
+  await supabase.from("project_layers").upsert({ project_id: id, layer: "rooms", status: "confirmed", source: "Room list", note: "Rooms checked and edited by the studio.", updated_at: new Date().toISOString() }, { onConflict: "project_id,layer" });
+  return Response.json({ ok: true });
+}

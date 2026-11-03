@@ -33,7 +33,8 @@ export function onWall(b: Box, x0: number, y0: number, x1: number, y1: number): 
   return width < 0.3 ? null : { wall, at, width };
 }
 
-// Before anyone sets them: glazing along the side nearest the reception or entrance, with a door at that zone.
+// Before anyone sets them: glazing along the side nearest the reception or entrance, with a door at that zone. Fixed
+// ids, since this runs while the page renders.
 export function estimatedOpenings(rooms: { r: number[]; name: string }[], b: Box, floor: string): Opening[] {
   if (!rooms.length) return [];
   const ent = rooms.find((r) => /recep|entr|lobby|foyer|counter|shop ?front/i.test(r.name)) ?? rooms[0];
@@ -42,7 +43,7 @@ export function estimatedOpenings(rooms: { r: number[]; name: string }[], b: Box
   const wall = dist.sort((p, q) => p[1] - q[1])[0][0];
   const len = wallLength(b, wall), centre = wall === "top" || wall === "bottom" ? ex - b[0] : ey - b[2];
   return [
-    { id: newId(), kind: "shopfront", wall, floor, at: 0, width: len },
-    clampOpening({ id: newId(), kind: "door", wall, floor, at: centre - 0.6, width: 1.2 }, b),
+    { id: "est-glazing", kind: "shopfront", wall, floor, at: 0, width: len },
+    clampOpening({ id: "est-door", kind: "door", wall, floor, at: centre - 0.6, width: 1.2 }, b),
   ];
 }
