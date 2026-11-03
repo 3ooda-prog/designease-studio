@@ -4,13 +4,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { sunAt, SEASONS } from "@/lib/geo";
-import type { AreaContext } from "@/lib/areaContext";
+import { PLACE_KINDS, type AreaContext, type PlaceKind } from "@/lib/areaContext";
 import AddBuilding, { type Overlay } from "./AddBuilding";
 import "./area.css";
 
 type Season = keyof typeof SEASONS;
 const SEASON_LABEL: Record<Season, string> = { summer: "June", equinox: "March", winter: "December" };
-const TOPIC_LABEL = { frontage: "Roads and frontage", neighbours: "Neighbours", sun: "Sun", wind: "Wind", unit: "The unit", data: "Data" };
+// marker colours for places around the site, by kind (the same in light and dark: they sit on the 3D ground)
+const PLACE_COLOUR: Partial<Record<PlaceKind, string>> = {
+  mosque: "#2F7D5B", worship: "#2F7D5B", school: "#3A6EA5", clinic: "#B8453A", pharmacy: "#B8453A",
+  cafe: "#C98A2B", restaurant: "#C98A2B", grocery: "#C98A2B", bakery: "#C98A2B", salon: "#C98A2B", shop: "#C98A2B", bank: "#C98A2B",
+  park: "#6A9A3A", gym: "#6A9A3A",
+};
+const TOPIC_LABEL = { frontage: "Roads and frontage", places: "Places nearby", neighbours: "Neighbours", sun: "Sun", wind: "Wind", unit: "The unit", data: "Data" };
 
 // The block around the project: buildings from map data (heights estimated where the map gives none), roads, the
 // project's pin, and the sun for a chosen month and hour. North is up the screen when the view opens.
@@ -57,7 +63,7 @@ export default function AreaView({ projectId, name, scope, mapsUrl, initial }: {
       ) : (
         <div className="area-empty">
           <h3>See the block around {name}</h3>
-          <p>Paste the Google Maps link of the site. The neighbouring buildings and roads come from OpenStreetMap, and the sun and wind notes from its position.</p>
+          <p>Paste the Google Maps link of the site. The neighbouring buildings, roads and places (mosques, schools, shops) come from OpenStreetMap, with satellite-traced outlines where it has none, and the sun and wind notes from its position.</p>
         </div>
       )}
       <div className="area-ui">
@@ -181,6 +187,20 @@ function AreaScene({ ctx, season, hour, picking, onPick, overlay, draft }: { ctx
       const [x, y] = r.pts[Math.floor(r.pts.length / 2)];
       if (Math.hypot(x, y) < ctx.radius) addLabel(r.name, new THREE.Vector3(x, 1, -y), "road");
     }
+    // places around the site: a marker on a stick, coloured by what it is, with its name; the nearest labelled first
+    const near = (ctx.places ?? []).filter((p) => Math.hypot(p.x, p.y) < span * 1.3);
+    const stickGeo = new THREE.CylinderGeometry(0.25, 0.25, 9, 8), headGeo = new THREE.SphereGeometry(1.6, 16, 12);
+    const placeMats = new Map<string, THREE.Material>();
+    near.forEach((p, i) => {
+      const c = PLACE_COLOUR[p.kind] ?? "#7A746C";
+      let m = placeMats.get(c);
+      if (!m) { m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.25 }); placeMats.set(c, m); }
+      const top = 9 + Math.max(0, ...ctx.buildings.filter((b) => pointIn(b.pts, p.x, p.y)).map((b) => b.h));
+      const stick = new THREE.Mesh(stickGeo, m); stick.position.set(p.x, top - 4.5, -p.y);
+      const ball = new THREE.Mesh(headGeo, m); ball.position.set(p.x, top, -p.y);
+      scene.add(stick, ball);
+      if (i < 30) addLabel(p.name ?? PLACE_KINDS[p.kind], new THREE.Vector3(p.x, top + 3.5, -p.y), `place k-${p.kind}`);
+    });
     for (const b of ctx.buildings) if (b.name) { const cx = b.pts.reduce((s, p) => s + p[0], 0) / b.pts.length, cy = b.pts.reduce((s, p) => s + p[1], 0) / b.pts.length; addLabel(b.name, new THREE.Vector3(cx, b.h + 2, -cy), "bld"); }
     const north = document.createElement("div"); north.className = "area-north"; north.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l5 15-5-3-5 3z" fill="currentColor"/></svg><b>N</b>'; host.appendChild(north);
 

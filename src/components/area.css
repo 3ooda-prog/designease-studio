@@ -16,6 +16,13 @@
 .area-lab { position: absolute; left: 0; top: 0; pointer-events: none; white-space: nowrap; font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 5px; }
 .area-lab.road { color: var(--ink-2); background: color-mix(in srgb, var(--surface) 78%, transparent); }
 .area-lab.bld { color: var(--ink); background: color-mix(in srgb, var(--surface) 92%, transparent); font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+.area-lab.place { --c: #7A746C; color: var(--ink); background: color-mix(in srgb, var(--surface) 88%, transparent); font-size: 10.5px; display: flex; align-items: center; gap: 5px; box-shadow: 0 1px 3px rgba(0, 0, 0, .1); }
+.area-lab.place::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: none; }
+.area-lab.k-mosque, .area-lab.k-worship { --c: #2F7D5B; }
+.area-lab.k-school { --c: #3A6EA5; }
+.area-lab.k-clinic, .area-lab.k-pharmacy { --c: #B8453A; }
+.area-lab.k-cafe, .area-lab.k-restaurant, .area-lab.k-grocery, .area-lab.k-bakery, .area-lab.k-salon, .area-lab.k-shop, .area-lab.k-bank { --c: #C98A2B; }
+.area-lab.k-park, .area-lab.k-gym { --c: #6A9A3A; }
 .area-north { position: absolute; right: 14px; top: 14px; width: 44px; height: 44px; border-radius: 50%; background: var(--surface); border: 1px solid var(--line); display: grid; place-items: center; color: var(--leather); }
 .area-north svg { width: 18px; height: 18px; margin-top: -6px; }
 .area-north b { position: absolute; bottom: 3px; font-size: 10px; color: var(--ink-2); }
