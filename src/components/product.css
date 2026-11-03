@@ -56,3 +56,12 @@
 .pd-specs { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; font-size: 13.5px; margin: 0; }
 .pd-specs dt { color: var(--ink-3); }
 .pd-specs dd { margin: 0; }
+
+/* the tile in 3D in the product pop-up */
+.pd-main .tile3d { position: absolute; inset: 0; background: radial-gradient(120% 90% at 50% 25%, color-mix(in srgb, var(--sunk) 55%, var(--surface)), color-mix(in srgb, var(--ink) 14%, var(--sunk))); }
+.pd-main .tile3d canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.pd-main .pd-view { position: absolute; right: 12px; top: 12px; z-index: 2; background: color-mix(in srgb, var(--surface) 90%, transparent); }
+.pd-3dbar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 13px; color: var(--ink-2); padding: 10px 2px 0; }
+.pd-3dbar label { display: flex; align-items: center; gap: 6px; }
+.pd-3dbar select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); }
+.pd-3dbar small { color: var(--ink-3); margin-left: auto; }
