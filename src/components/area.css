@@ -34,3 +34,23 @@
 .viewbar span { font-size: 13px; color: var(--ink-3); }
 .views[data-view="area"] > section.hero, .views[data-view="area"] #v-project > section.hero, .views[data-view="area"] .hero { display: none; }
 .views[data-view="area"] .ihero { display: none; }
+/* adding a missing building from a screenshot */
+.addb { gap: 12px; }
+.addb-head { display: flex; justify-content: space-between; align-items: baseline; }
+.addb-steps { list-style: none; display: flex; flex-direction: column; gap: 6px; padding: 0; margin: 0; }
+.addb-steps li { display: flex; gap: 8px; font-size: 13px; color: var(--ink-3); line-height: 1.4; }
+.addb-steps li.on { color: var(--ink); }
+.addb-steps li b { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; margin: 0; letter-spacing: 0; color: var(--ink-2); background: var(--sunk); }
+.addb-steps li.on b { background: var(--leather); color: #fff; }
+.addb-drop { display: grid; place-items: center; min-height: 140px; border: 1.5px dashed var(--line-2); border-radius: 10px; cursor: pointer; font-size: 14px; color: var(--ink-2); text-align: center; padding: 16px; }
+.addb-img { position: relative; width: 100%; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); }
+.addb-img.pick { cursor: crosshair; }
+.addb-img img, .addb-img svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.addb-img circle { fill: var(--leather); stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.addb-img circle.pend { fill: none; stroke: var(--leather); stroke-width: 3; }
+.addb-img text { fill: #fff; font: 700 28px sans-serif; paint-order: stroke; stroke: #000; stroke-width: 3; }
+.addb-img polygon { fill: color-mix(in srgb, var(--leather) 30%, transparent); stroke: var(--leather); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.addb-hint { font-size: 13px; color: var(--ink-2); margin: 0; }
+.addb-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.addb-form { display: grid; grid-template-columns: 90px 1fr; gap: 10px; }
+.addb-form .fld:first-child, .addb-form .addb-hint, .addb-form .btn { grid-column: 1 / -1; }

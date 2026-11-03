@@ -1,10 +1,12 @@
-import { bearingOf, compass, sunAt, SEASONS, toLocal, type LatLng } from "@/lib/geo";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { bearingOf, boxAround, compass, sunAt, SEASONS, tileOf, toLocal, type LatLng } from "@/lib/geo";
 
-// The block around a project, from OpenStreetMap: building outlines with heights, roads with their names and
-// class, in metres around the project's point. Read once and kept on the project (projects.context), so the
-// public map servers are asked only when someone refreshes it.
+// The block around a project: building outlines with heights and roads with their names and class, in metres around
+// the project's point. They come from the studio's shared map (map_buildings, map_roads), which grows as projects
+// are added: areas are read from OpenStreetMap once per tile and kept, and buildings the public map lacks are traced
+// in by the studio. A project keeps its own snapshot (projects.context) for the view and the analysis.
 
-export type AreaBuilding = { id: number; pts: [number, number][]; h: number; levels: number | null; name: string | null; kind: string; estimated: boolean; contains: boolean };
+export type AreaBuilding = { id: string; pts: [number, number][]; h: number; levels: number | null; name: string | null; kind: string; estimated: boolean; contains: boolean; source: "osm" | "traced" | "drawn" };
 export type AreaRoad = { id: number; pts: [number, number][]; name: string | null; kind: string; width: number };
 export type AreaNote = { topic: "frontage" | "sun" | "wind" | "neighbours" | "unit" | "data"; text: string };
 export type AreaContext = {
@@ -18,6 +20,7 @@ const SERVERS = ["https://overpass-api.de/api/interpreter", "https://maps.mail.r
 // carriageway widths in metres by road class, for drawing and for how much traffic a side faces
 const ROAD_W: Record<string, number> = { motorway: 22, trunk: 18, primary: 14, secondary: 12, tertiary: 10, unclassified: 7, residential: 7, service: 5, living_street: 5, pedestrian: 4, footway: 2, path: 2, cycleway: 2 };
 const BUSY = ["motorway", "trunk", "primary", "secondary", "tertiary"];
+const STALE_DAYS = 90;
 
 type OsmWay = { type: "way"; id: number; tags?: Record<string, string>; geometry?: { lat: number; lon: number }[] };
 
@@ -39,7 +42,7 @@ async function overpass(query: string) {
   }
 }
 
-const inside = (pts: [number, number][], x: number, y: number) => {
+export const inside = (pts: [number, number][], x: number, y: number) => {
   let c = false;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
     const [xi, yi] = pts[i], [xj, yj] = pts[j];
@@ -70,21 +73,66 @@ function height(tags: Record<string, string>) {
   return { h: guess * 3.3, levels: null, estimated: true };
 }
 
-export async function readArea(origin: LatLng, radius = 160): Promise<Omit<AreaContext, "notes" | "unit">> {
+export const boxOf = (pts: { lat: number; lng: number }[]) => ({
+  min_lat: Math.min(...pts.map((p) => p.lat)), max_lat: Math.max(...pts.map((p) => p.lat)),
+  min_lng: Math.min(...pts.map((p) => p.lng)), max_lng: Math.max(...pts.map((p) => p.lng)),
+});
+
+// Reads OpenStreetMap around a point and files what it finds in the shared map.
+async function fetchIntoMap(supabase: SupabaseClient, origin: LatLng, radius: number) {
   const at = `${origin.lat},${origin.lng}`;
   const { json, url } = await overpass(`[out:json][timeout:25];(way(around:${radius},${at})[building];way(around:${radius + 60},${at})[highway];);out tags geom;`);
-  const local = (g: { lat: number; lon: number }[]) => g.map((p) => { const q = toLocal(origin, { lat: p.lat, lng: p.lon }); return [Math.round(q.x * 10) / 10, Math.round(q.y * 10) / 10] as [number, number]; });
-  const buildings: AreaBuilding[] = [], roads: AreaRoad[] = [];
+  const now = new Date().toISOString();
+  const bRows: Record<string, unknown>[] = [], rRows: Record<string, unknown>[] = [];
   for (const w of json.elements) {
     if (!w.geometry?.length || !w.tags) continue;
+    const pts = w.geometry.map((p) => ({ lat: p.lat, lng: p.lon }));
     if (w.tags.building) {
-      const pts = local(w.geometry);
-      buildings.push({ id: w.id, pts, ...height(w.tags), name: w.tags.name ?? w.tags["name:en"] ?? null, kind: w.tags.building === "yes" ? (w.tags.shop ? "retail" : "building") : w.tags.building, contains: inside(pts, 0, 0) });
+      const h = height(w.tags);
+      bRows.push({ source: "osm", osm_id: w.id, name: w.tags.name ?? w.tags["name:en"] ?? null, kind: w.tags.building === "yes" ? (w.tags.shop ? "retail" : "building") : w.tags.building, levels: h.levels, height: h.h, estimated: h.estimated, outline: pts.map((p) => [p.lat, p.lng]), ...boxOf(pts), updated_at: now, added_by: null });
     } else if (w.tags.highway && ROAD_W[w.tags.highway]) {
-      roads.push({ id: w.id, pts: local(w.geometry), name: w.tags["name:en"] ?? w.tags.name ?? (w.tags.ref ? `Road ${w.tags.ref}` : null), kind: w.tags.highway, width: Number(w.tags.width) || ROAD_W[w.tags.highway] });
+      rRows.push({ osm_id: w.id, name: w.tags["name:en"] ?? w.tags.name ?? (w.tags.ref ? `Road ${w.tags.ref}` : null), kind: w.tags.highway, width: Number(w.tags.width) || ROAD_W[w.tags.highway], line: pts.map((p) => [p.lat, p.lng]), ...boxOf(pts), updated_at: now });
     }
   }
-  return { origin, radius, fetchedAt: new Date().toISOString(), source: `OpenStreetMap contributors via ${new URL(url).hostname}`, buildings, roads };
+  for (let i = 0; i < bRows.length; i += 200) { const { error } = await supabase.from("map_buildings").upsert(bRows.slice(i, i + 200), { onConflict: "osm_id" }); if (error) throw error; }
+  for (let i = 0; i < rRows.length; i += 200) { const { error } = await supabase.from("map_roads").upsert(rRows.slice(i, i + 200), { onConflict: "osm_id" }); if (error) throw error; }
+  return new URL(url).hostname;
+}
+
+// The tiles a circle touches.
+function tilesAround(origin: LatLng, r: number) {
+  const b = boxAround(origin, r), a = tileOf({ lat: b.maxLat, lng: b.minLng }), z = tileOf({ lat: b.minLat, lng: b.maxLng });
+  const out: { z: number; x: number; y: number }[] = [];
+  for (let x = a.x; x <= z.x; x++) for (let y = a.y; y <= z.y; y++) out.push({ z: 16, x, y });
+  return out;
+}
+
+export async function readArea(supabase: SupabaseClient, origin: LatLng, radius = 160, refresh = false): Promise<Omit<AreaContext, "notes" | "unit">> {
+  // ask the map servers only for an area the shared map hasn't read lately
+  const tiles = tilesAround(origin, radius + 60);
+  const { data: known } = await supabase.from("map_tiles").select("x, y, fetched_at").eq("z", 16).in("x", [...new Set(tiles.map((t) => t.x))]).in("y", [...new Set(tiles.map((t) => t.y))]);
+  const fresh = new Set((known ?? []).filter((t) => Date.now() - new Date(t.fetched_at).getTime() < STALE_DAYS * 864e5).map((t) => `${t.x}/${t.y}`));
+  let via = "the studio map";
+  if (refresh || tiles.some((t) => !fresh.has(`${t.x}/${t.y}`))) {
+    via = await fetchIntoMap(supabase, origin, radius);
+    await supabase.from("map_tiles").upsert(tiles.map((t) => ({ ...t, fetched_at: new Date().toISOString() })), { onConflict: "z,x,y" });
+  }
+
+  // everything the shared map holds in the box, the studio's own buildings included
+  const b = boxAround(origin, radius), rb = boxAround(origin, radius + 60);
+  const [{ data: bs, error: be }, { data: rs, error: re }] = await Promise.all([
+    supabase.from("map_buildings").select("id, source, name, kind, levels, height, estimated, outline").lte("min_lat", b.maxLat).gte("max_lat", b.minLat).lte("min_lng", b.maxLng).gte("max_lng", b.minLng).limit(2000),
+    supabase.from("map_roads").select("osm_id, name, kind, width, line").lte("min_lat", rb.maxLat).gte("max_lat", rb.minLat).lte("min_lng", rb.maxLng).gte("max_lng", rb.minLng).limit(2000),
+  ]);
+  if (be || re) throw be ?? re;
+  const local = (g: number[][]) => g.map(([lat, lng]) => { const q = toLocal(origin, { lat, lng }); return [Math.round(q.x * 10) / 10, Math.round(q.y * 10) / 10] as [number, number]; });
+  const buildings: AreaBuilding[] = (bs ?? []).map((r) => {
+    const pts = local(r.outline as number[][]);
+    return { id: r.id, pts, h: Number(r.height), levels: r.levels == null ? null : Number(r.levels), name: r.name, kind: r.kind, estimated: r.estimated, contains: inside(pts, 0, 0), source: r.source };
+  });
+  const roads: AreaRoad[] = (rs ?? []).map((r) => ({ id: Number(r.osm_id), pts: local(r.line as number[][]), name: r.name, kind: r.kind, width: Number(r.width) }));
+  const added = buildings.filter((x) => x.source !== "osm").length;
+  return { origin, radius, fetchedAt: new Date().toISOString(), source: `OpenStreetMap contributors (via ${via})${added ? ` and ${added} building${added > 1 ? "s" : ""} added by the studio` : ""}`, buildings, roads };
 }
 
 // Plain-language notes for the site analysis, worked out from the area model, the sun and the prevailing wind.

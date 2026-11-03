@@ -19,7 +19,9 @@ export const SYSTEM = `You read documents uploaded to a home or interior design 
 - project: the project details the document states. plot_area_m2 is the registered plot area. land_class is the zoning code with its name when given, e.g. "RA, private residential A".
 - plot: only when the document prints the plot's boundary dimensions (a deed map or survey drawing). Give the corner points in metres in drawing order, starting at [0,0], x to the east and y to the south as drawn, from the printed side lengths; and for each side from the first point to the next, whether it faces a road, a neighbour or a shared wall, with its label (road number or parcel number). Empty lists when not printed.
 - levels: finished floor levels in metres when elevations or sections print them (ground first), with storey heights.
-- floors: only from floor plan drawings that show rooms or labelled spaces (not 3D views, ceiling or power plans). One entry per storey drawn (ground floor, mezzanine, first floor...), with its name as drawn, its finished level in metres (0 for ground when not printed) and its floor-to-ceiling height when a section or note prints it (else 0). For each room or labelled space give a rectangle in metres: x0 to x1 left to right, y0 to y1 top to bottom as drawn, measured from the top-left outer corner of the building or unit, with the same origin on every storey so they stack. Take sizes from printed dimensions first, then the scale bar or stated scale, then door widths (about 0.9 m) and furniture to judge scale. Rooms should meet at shared walls without overlapping; an L-shaped room is two rectangles with the same name. An open void or double-height space seen from an upper storey is type void. Empty list when no floor plan is shown.`;
+- floors: only from floor plan drawings that show rooms or labelled spaces (not 3D views, ceiling or power plans). One entry per storey drawn (ground floor, mezzanine, first floor...), with its name as drawn, its finished level in metres (0 for ground when not printed) and its floor-to-ceiling height when a section or note prints it (else 0). For each room or labelled space give a rectangle in metres: x0 to x1 left to right, y0 to y1 top to bottom as drawn, measured from the top-left outer corner of the building or unit, with the same origin on every storey so they stack. Take sizes from printed dimensions first, then the scale bar or stated scale, then door widths (about 0.9 m) and furniture to judge scale. Rooms should meet at shared walls without overlapping; an L-shaped room is two rectangles with the same name. An open void or double-height space seen from an upper storey is type void. Empty list when no floor plan is shown.
+  Room checklist, for every floor plan: first read any room schedule, legend or numbered key printed on the sheet (for example a "No. / Space / Function" table) and the labels on the plan. Then list the enclosed rooms first (toilets and WCs, stores, kitchens and pantries, plant or electrical rooms, offices, bedrooms, any room walled all round with a door), checking every one in the schedule and every small walled room with fixtures (WC pan, basin, shower) appears; then the open zones of open-plan areas (seating, display, reception, circulation). Mark enclosed true for a room walled all round, false for a zone in an open space. Small rooms are easy to miss among furniture symbols: look again before answering.
+- Pages may carry a note from the designer saying what they are. Trust it: a page marked as a floor plan of a storey is that storey (use that storey name); a page marked ceiling or power plan is not a floor plan, so trace no rooms from it.`;
 
 const str = { type: "string" } as const, num = { type: "number" } as const;
 const obj = (p: Record<string, unknown>) => ({ type: "object", additionalProperties: false, required: Object.keys(p), properties: p });
@@ -29,9 +31,9 @@ export const SCHEMA = obj({
   project: obj({ parcel: str, block: str, area_name: str, road: str, plot_area_m2: num, land_class: str, owner: str, building_type: str, floors: num, built_up_area_m2: num, permit_number: str }),
   plot: obj({ points: { type: "array", items: { type: "array", items: num } }, sides: { type: "array", items: obj({ kind: { type: "string", enum: ["road", "neighbour", "shared"] }, label: str }) } }),
   levels: obj({ bases: { type: "array", items: num }, heights: { type: "array", items: num } }),
-  floors: { type: "array", items: obj({ name: str, level_m: num, height_m: num, rooms: { type: "array", items: obj({ name: str, type: { type: "string", enum: ROOM_TYPES }, x0: num, x1: num, y0: num, y1: num }) } }) },
+  floors: { type: "array", items: obj({ name: str, level_m: num, height_m: num, rooms: { type: "array", items: obj({ name: str, type: { type: "string", enum: ROOM_TYPES }, enclosed: { type: "boolean" }, x0: num, x1: num, y0: num, y1: num }) } }) },
 });
-type FloorRead = { name: string; level_m: number; height_m: number; rooms: { name: string; type: string; x0: number; x1: number; y0: number; y1: number }[] };
+type FloorRead = { name: string; level_m: number; height_m: number; rooms: { name: string; type: string; enclosed?: boolean; x0: number; x1: number; y0: number; y1: number }[] };
 type Read = {
   doc_type: string; title: string; summary: string; facts: { label: string; value: string }[];
   project: { parcel: string; block: string; area_name: string; road: string; plot_area_m2: number; land_class: string; owner: string; building_type: string; floors: number; built_up_area_m2: number; permit_number: string };
@@ -40,7 +42,14 @@ type Read = {
   floors: FloorRead[];
 };
 // Page pictures made in the browser (see docPages.ts): the chosen pages of this part, as JPEGs.
-export type PagesIn = { total: number; parts: number[][]; images: { page: number; data: string; media: "image/jpeg" }[] } | null;
+export type PagesIn = { total: number; parts: number[][]; images: { page: number; data: string; media: "image/jpeg"; tag?: string }[] } | null;
+
+// what a designer's page tag tells Claude
+const TAG_NOTE: Record<string, string> = {
+  read: "", site: "a site plan or survey", section: "a section", elevation: "an elevation", ceiling: "a ceiling or power plan, not a floor plan",
+  schedule: "a schedule or list", legal: "a deed, permit or ID document",
+};
+const tagNote = (t?: string) => (!t ? "" : t.startsWith("plan:") ? `the floor plan of the ${t.slice(5)}` : TAG_NOTE[t] ?? "");
 
 // Server fallback when no pictures were sent: the same page choice, sent as trimmed PDFs.
 async function pageTexts(bytes: Buffer): Promise<string[] | null> {
@@ -95,7 +104,7 @@ export function buildPlan(floors: FloorRead[]) {
   // when every storey says level 0, stack them on the storey heights
   const flat = usable.length > 1 && usable.every((f) => !f.level_m);
   const bases = usable.reduce<number[]>((b, f, i) => [...b, flat ? (i ? b[i - 1] + heights[i - 1] + 0.3 : 0) : f.level_m], []);
-  const plan: Record<string, { name: string; level: string; rooms: { r: number[]; id: string; name: string; type: string; group: string }[] }> = {};
+  const plan: Record<string, { name: string; level: string; rooms: { r: number[]; id: string; name: string; type: string; group: string; enclosed: boolean }[] }> = {};
   usable.forEach((f, i) => {
     const ids = new Set<string>();
     plan[keyOf(f.name, i)] = {
@@ -105,7 +114,7 @@ export function buildPlan(floors: FloorRead[]) {
         let id = base, k = 2;
         while (ids.has(id)) id = `${base}${k++}`;
         ids.add(id);
-        return { r: [r2(Math.min(r.x0, r.x1)), r2(Math.max(r.x0, r.x1)), r2(Math.min(r.y0, r.y1)), r2(Math.max(r.y0, r.y1))], id, name: r.name, type: r.type === "other" ? "living" : r.type, group: r.name };
+        return { r: [r2(Math.min(r.x0, r.x1)), r2(Math.max(r.x0, r.x1)), r2(Math.min(r.y0, r.y1)), r2(Math.max(r.y0, r.y1))], id, name: r.name, type: r.type === "other" ? "living" : r.type, group: r.name, enclosed: !!r.enclosed };
       }),
     };
   });
@@ -151,7 +160,7 @@ export async function readDocument(supabase: SupabaseClient, documentId: string,
   };
   const pdf = (buf: Buffer): Anthropic.Beta.BetaContentBlockParam => ({ type: "document", source: { type: "base64", media_type: "application/pdf", data: buf.toString("base64") } });
   const pics = (list: NonNullable<PagesIn>["images"], total: number): Anthropic.Beta.BetaContentBlockParam[] =>
-    list.flatMap((p) => [{ type: "text" as const, text: `Page ${p.page + 1} of ${total}:` }, { type: "image" as const, source: { type: "base64" as const, media_type: p.media, data: p.data } }]);
+    list.flatMap((p) => [{ type: "text" as const, text: `Page ${p.page + 1} of ${total}${tagNote(p.tag) ? ` (the designer marked it as ${tagNote(p.tag)})` : ""}:` }, { type: "image" as const, source: { type: "base64" as const, media_type: p.media, data: p.data } }]);
 
   let read: Read, parts = 1, note = "";
   try {

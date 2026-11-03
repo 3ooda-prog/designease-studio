@@ -9,7 +9,7 @@ import "./interior.css";
 // zones drawn as floor areas, walls only around enclosed rooms, mezzanines as slabs with railings over their voids,
 // and stairs between levels. Floors take the finish chosen in the plan below when there is one.
 
-type Room = { r: [number, number, number, number]; id: string; name: string; type: string };
+type Room = { r: [number, number, number, number]; id: string; name: string; type: string; enclosed?: boolean };
 type Floor = { name: string; level: string; rooms: Room[] };
 type Levels = { bases: number[]; heights: number[]; slab?: number };
 type Props = { name: string; plan: Record<string, Floor>; levels?: Levels; choices?: Record<string, string>; cat?: unknown[][]; shopfront?: "top" | "bottom" | "left" | "right" | null };
@@ -135,7 +135,7 @@ export default function InteriorView({ name, plan, levels, choices = {}, cat = [
         fl.rotation.x = -Math.PI / 2; fl.position.set(c.x, base + 0.012, c.z); fl.receiveShadow = true; g.add(fl);
         const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => P(x, y).setY(base + 0.02))), new THREE.LineBasicMaterial({ color: dark ? 0x8a8074 : 0x9b8e7c }));
         g.add(edge);
-        if (ENCLOSED.has(r.type)) {
+        if (r.enclosed ?? ENCLOSED.has(r.type)) {
           // enclosed rooms get their own walls, with a door toward the middle of the unit
           const wm = mat(dark ? 0xc9c1b5 : 0xf7f4ef);
           const dx = cx - (x0 + x1) / 2, dy = cy - (y0 + y1) / 2;

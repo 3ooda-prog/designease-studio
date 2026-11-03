@@ -42,3 +42,20 @@ export function sunAt(lat: number, dayOfYear: number, solarHour: number) {
 }
 
 export const SEASONS = { summer: 172, equinox: 80, winter: 355 } as const;
+
+// The reverse of toLocal: metres east and north of the origin back to a point.
+export function fromLocal(o: LatLng, x: number, y: number): LatLng {
+  return { lat: o.lat + y / 110540, lng: o.lng + x / (Math.cos((o.lat * Math.PI) / 180) * 111320) };
+}
+
+// The latitude/longitude box that holds a circle of r metres around a point.
+export function boxAround(o: LatLng, r: number) {
+  const dLat = r / 110540, dLng = r / (Math.cos((o.lat * Math.PI) / 180) * 111320);
+  return { minLat: o.lat - dLat, maxLat: o.lat + dLat, minLng: o.lng - dLng, maxLng: o.lng + dLng };
+}
+
+// Web map tile (x, y) at a zoom level holding a point; zoom 16 tiles are about 550 m across in Bahrain.
+export function tileOf(p: LatLng, z = 16) {
+  const n = 2 ** z, r = (p.lat * Math.PI) / 180;
+  return { z, x: Math.floor(((p.lng + 180) / 360) * n), y: Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n) };
+}

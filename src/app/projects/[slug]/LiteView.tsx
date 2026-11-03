@@ -9,6 +9,7 @@ type Doc = { p: number; t: string; ref: string; status?: string; id?: string };
 type Props = {
   projectId: string;
   unread: string[];
+  readable?: { id: string; title: string }[];
   project: { name: string; place: string | null; landClass: string | null; phase: number; stageNow: number; isSample: boolean; mode: string; note3d: string | null };
   site: Record<string, unknown> | null; stages: Stage[]; phases: Phase[]; docs: Doc[];
 };
@@ -16,7 +17,7 @@ type Props = {
 const LST: Record<string, [string, string]> = { have: ["Received", "ok"], later: ["Client to send", "wait"], missing: ["Needed", "wait"], example: ["Example", "ex"], pending: ["Not yet", "ex"] };
 
 // The page for projects without a traced floor plan: 3D at its current stage (or an honest empty state), phases and documents.
-export default function LiteView({ projectId, unread, project: p, site, stages, phases, docs }: Props) {
+export default function LiteView({ projectId, unread, readable, project: p, site, stages, phases, docs }: Props) {
   const hero = useRef<HTMLElement>(null), canvas = useRef<HTMLCanvasElement>(null);
   const [view, setView] = useState(p.phase);
 
@@ -56,7 +57,7 @@ export default function LiteView({ projectId, unread, project: p, site, stages, 
           <p className="lnote">{note}</p>
         </div>
       </section>
-      <section className="phases" style={{ paddingBottom: 0 }}><div className="wrap"><DocumentsDrop projectId={projectId} phase={p.phase} unread={unread} /></div></section>
+      <section className="phases" style={{ paddingBottom: 0 }}><div className="wrap"><DocumentsDrop projectId={projectId} phase={p.phase} unread={unread} readable={readable} /></div></section>
       <section className="phases"><div className="wrap">
         <div className="ph-head"><h2>Project phases</h2><p>Documents stay with the phase they belong to.</p></div>
         <ol className="rail">{phases.map((ph, i) => (

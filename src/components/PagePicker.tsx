@@ -1,0 +1,57 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { PageTags, PdfPlan } from "@/lib/docPages";
+import "./pagepicker.css";
+
+// Before Claude reads a long document, the designer sees every page and says which matter and what they are.
+// Claude's own pick is ticked to start with; tagging a floor plan with its storey makes the room tracing far surer.
+export const TAGS: [string, string][] = [
+  ["", "Skip"], ["read", "Read"],
+  ["plan:Ground floor", "Ground floor plan"], ["plan:Mezzanine", "Mezzanine plan"], ["plan:First floor", "First floor plan"],
+  ["plan:Second floor", "Second floor plan"], ["plan:Roof", "Roof plan"],
+  ["site", "Site plan or survey"], ["section", "Section"], ["elevation", "Elevation"], ["ceiling", "Ceiling or power plan"],
+  ["schedule", "Schedule or list"], ["legal", "Deed, permit or ID"],
+];
+
+export default function PagePicker({ name, plan, onDone }: { name: string; plan: PdfPlan; onDone: (tags: PageTags | null) => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [tags, setTags] = useState<PageTags>(() => Object.fromEntries(plan.parts.flat().map((p) => [p, "read"])));
+  const [thumbs, setThumbs] = useState<Record<number, string>>({});
+  useEffect(() => { ref.current?.showModal(); }, []);
+  // previews render one after another so the first pages appear at once
+  useEffect(() => {
+    let live = true;
+    (async () => { for (let i = 0; i < plan.total && live; i++) { const t = await plan.thumb(i); if (live) setThumbs((m) => ({ ...m, [i]: t })); } })();
+    return () => { live = false; };
+  }, [plan]);
+  const picked = Object.values(tags).filter(Boolean).length;
+
+  return (
+    <dialog ref={ref} className="pp" onCancel={(e) => { e.preventDefault(); onDone(null); }} aria-label={`Choose pages of ${name}`}>
+      <div className="pp-head">
+        <div>
+          <h2>Which pages should Claude read?</h2>
+          <p>{name}: {plan.total} pages. Claude picked the ones ticked below. Mark floor plans with their storey so the rooms are traced on the right level, and skip mood boards or photos.</p>
+        </div>
+      </div>
+      <ol className="pp-grid">
+        {Array.from({ length: plan.total }, (_, i) => (
+          <li key={i} className={tags[i] ? "on" : ""}>
+            <button type="button" className="pp-thumb" onClick={() => setTags((t) => ({ ...t, [i]: t[i] ? "" : "read" }))} aria-pressed={!!tags[i]} aria-label={`Page ${i + 1}`}>
+              {thumbs[i] ? <img src={thumbs[i]} alt="" /> : <span className="pp-wait" />}
+              <i>{i + 1}</i>
+            </button>
+            <select value={tags[i] ?? ""} onChange={(e) => setTags((t) => ({ ...t, [i]: e.target.value }))} aria-label={`What page ${i + 1} is`}>
+              {TAGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+          </li>
+        ))}
+      </ol>
+      <div className="pp-foot">
+        <button type="button" className="btn ghostb" onClick={() => onDone(null)}>Let Claude choose</button>
+        <button type="button" className="btn" disabled={!picked} onClick={() => onDone(tags)}>Read {picked} page{picked === 1 ? "" : "s"}</button>
+      </div>
+    </dialog>
+  );
+}

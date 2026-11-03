@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { sunAt, SEASONS } from "@/lib/geo";
 import type { AreaContext } from "@/lib/areaContext";
+import AddBuilding, { type Overlay } from "./AddBuilding";
 import "./area.css";
 
 type Season = keyof typeof SEASONS;
@@ -21,6 +22,13 @@ export default function AreaView({ projectId, name, scope, mapsUrl, initial }: {
   const [season, setSeason] = useState<Season>("summer");
   const [hour, setHour] = useState(15);
   const [placing, setPlacing] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const [draft, setDraft] = useState<[number, number][] | null>(null);
+  // a map click someone is waiting for: placing the unit, or a point to line a screenshot up with
+  const waiting = useRef<((p: { x: number; y: number }) => void) | null>(null);
+  const [picking, setPicking] = useState(false);
+  const askMapPoint = (cb: ((p: { x: number; y: number }) => void) | null) => { waiting.current = cb; setPicking(!!cb); };
 
   async function post(body: object, label: string) {
     setBusy(label); setErr("");
@@ -41,8 +49,11 @@ export default function AreaView({ projectId, name, scope, mapsUrl, initial }: {
   return (
     <section className="area" aria-label={`Area around ${name}`}>
       {ctx ? (
-        <AreaScene ctx={ctx} season={season} hour={hour} placing={placing}
-          onPlace={(p) => { setPlacing(false); post({ unit: p }, "Reading the unit's sides…"); }} />
+        <AreaScene ctx={ctx} season={season} hour={hour} picking={placing || picking} overlay={overlay} draft={draft}
+          onPick={(p) => {
+            if (placing) { setPlacing(false); post({ unit: p }, "Reading the unit's sides…"); return; }
+            const cb = waiting.current; askMapPoint(null); cb?.(p);
+          }} />
       ) : (
         <div className="area-empty">
           <h3>See the block around {name}</h3>
@@ -57,6 +68,7 @@ export default function AreaView({ projectId, name, scope, mapsUrl, initial }: {
           <label className="area-hour"><span>{String(Math.floor(hour)).padStart(2, "0")}:{hour % 1 ? "30" : "00"}</span>
             <input type="range" min={6} max={18.5} step={0.5} value={hour} onChange={(e) => setHour(Number(e.target.value))} aria-label="Hour of day" /></label>
           {ctx && <button type="button" className="btn sm ghostb" aria-pressed={placing} onClick={() => setPlacing((v) => !v)}>{placing ? "Click where the unit is" : scope === "interior" ? "Place the unit" : "Move the pin"}</button>}
+          {ctx && <button type="button" className="btn sm ghostb" aria-pressed={adding} onClick={() => { setAdding((v) => !v); setOverlay(null); setDraft(null); askMapPoint(null); }}>Add a missing building</button>}
           {ctx && <button type="button" className="btn sm ghostb" disabled={!!busy} onClick={() => post({ refresh: true }, "Reading the block again…")}>Refresh map data</button>}
         </div>
         <form className="area-link" onSubmit={(e) => { e.preventDefault(); if (link.trim()) applyLink(); }}>
@@ -65,7 +77,12 @@ export default function AreaView({ projectId, name, scope, mapsUrl, initial }: {
         </form>
         {(busy || err) && <p className={err ? "ferr" : "area-busy"} role={err ? "alert" : "status"}>{err || busy}</p>}
       </div>
-      {ctx && (
+      {ctx && adding && (
+        <AddBuilding projectId={projectId} origin={ctx.origin} askMapPoint={askMapPoint} picking={picking} setOverlay={setOverlay} setDraft={setDraft}
+          onClose={() => { setAdding(false); setOverlay(null); setDraft(null); askMapPoint(null); }}
+          onAdded={() => { setAdding(false); setOverlay(null); setDraft(null); post({ reload: true }, "Adding it to the area…"); }} />
+      )}
+      {ctx && !adding && (
         <div className="area-notes">
           <h3>Site analysis</h3>
           {(Object.keys(TOPIC_LABEL) as (keyof typeof TOPIC_LABEL)[]).map((t) => {
@@ -81,11 +98,11 @@ export default function AreaView({ projectId, name, scope, mapsUrl, initial }: {
 
 const cssVar = (n: string, f: string) => (typeof window === "undefined" ? f : getComputedStyle(document.documentElement).getPropertyValue(n).trim() || f);
 
-function AreaScene({ ctx, season, hour, placing, onPlace }: { ctx: AreaContext; season: Season; hour: number; placing: boolean; onPlace: (p: { x: number; y: number }) => void }) {
+function AreaScene({ ctx, season, hour, picking, onPick, overlay, draft }: { ctx: AreaContext; season: Season; hour: number; picking: boolean; onPick: (p: { x: number; y: number }) => void; overlay: Overlay | null; draft: [number, number][] | null }) {
   const box = useRef<HTMLDivElement>(null);
-  const api = useRef<{ setSun(az: number, alt: number): void; setPlacing(v: boolean): void } | null>(null);
-  const onPlaceRef = useRef(onPlace);
-  useEffect(() => { onPlaceRef.current = onPlace; }, [onPlace]);
+  const api = useRef<{ setSun(az: number, alt: number): void; setPicking(v: boolean): void; setOverlay(o: Overlay | null): void; setDraft(d: [number, number][] | null): void } | null>(null);
+  const onPickRef = useRef(onPick);
+  useEffect(() => { onPickRef.current = onPick; }, [onPick]);
   const sun = useMemo(() => sunAt(ctx.origin.lat, SEASONS[season], hour), [ctx.origin.lat, season, hour]);
 
   useEffect(() => {
@@ -167,19 +184,25 @@ function AreaScene({ ctx, season, hour, placing, onPlace }: { ctx: AreaContext; 
     for (const b of ctx.buildings) if (b.name) { const cx = b.pts.reduce((s, p) => s + p[0], 0) / b.pts.length, cy = b.pts.reduce((s, p) => s + p[1], 0) / b.pts.length; addLabel(b.name, new THREE.Vector3(cx, b.h + 2, -cy), "bld"); }
     const north = document.createElement("div"); north.className = "area-north"; north.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l5 15-5-3-5 3z" fill="currentColor"/></svg><b>N</b>'; host.appendChild(north);
 
-    let placingNow = false;
+    let pickingNow = false, downAt = [0, 0];
     const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+    const down = (e: PointerEvent) => { downAt = [e.clientX, e.clientY]; };
     const click = (e: PointerEvent) => {
-      if (!placingNow) return;
+      // a drag turns the view; only a click picks
+      if (!pickingNow || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
       const rc = R.domElement.getBoundingClientRect();
       ndc.set(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
       ray.setFromCamera(ndc, cam);
       const h = ray.intersectObjects(pickable, false)[0];
       if (!h) return;
-      pin.position.set(h.point.x, 0, h.point.z);
-      onPlaceRef.current({ x: Math.round(h.point.x * 10) / 10, y: Math.round(-h.point.z * 10) / 10 });
+      onPickRef.current({ x: Math.round(h.point.x * 10) / 10, y: Math.round(-h.point.z * 10) / 10 });
     };
+    R.domElement.addEventListener("pointerdown", down);
     R.domElement.addEventListener("pointerup", click);
+
+    // a screenshot laid on the ground at its alignment, and the outline being added
+    let shot: THREE.Mesh | null = null, sketch: THREE.Object3D | null = null;
+    const drop = (o: THREE.Object3D | null) => { if (!o) return; scene.remove(o); o.traverse((x) => { const m = x as THREE.Mesh; m.geometry?.dispose(); const mt = m.material as THREE.Material & { map?: THREE.Texture }; mt?.map?.dispose(); mt?.dispose?.(); }); };
 
     const v = new THREE.Vector3();
     const resize = () => { const w = host.clientWidth, h = host.clientHeight; R.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); };
@@ -208,18 +231,43 @@ function AreaScene({ ctx, season, hour, placing, onPlace }: { ctx: AreaContext; 
         sunL.intensity = alt <= 0 ? 0.05 : 1 + 2.6 * Math.min(1, alt / 35);
         sunL.color.set(alt < 12 ? 0xffc996 : 0xfff1dc);
       },
-      setPlacing(p) { placingNow = p; R.domElement.style.cursor = p ? "crosshair" : ""; },
+      setPicking(p) { pickingNow = p; R.domElement.style.cursor = p ? "crosshair" : ""; },
+      setOverlay(o) {
+        drop(shot); shot = null;
+        if (!o) return;
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.Float32BufferAttribute(o.corners.flatMap(([x, y]) => [x, 0.3, -y]), 3));
+        g.setAttribute("uv", new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2));
+        g.setIndex([0, 3, 1, 1, 3, 2]);
+        const tex = new THREE.TextureLoader().load(o.url); tex.colorSpace = THREE.SRGBColorSpace;
+        shot = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false }));
+        shot.renderOrder = 2; scene.add(shot);
+      },
+      setDraft(d) {
+        drop(sketch); sketch = null;
+        if (!d || d.length < 2) return;
+        const grp = new THREE.Group();
+        const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(d.map(([x, y]) => new THREE.Vector3(x, 0.6, -y))), new THREE.LineBasicMaterial({ color: leather }));
+        grp.add(line);
+        if (d.length >= 3) {
+          const ex = new THREE.ExtrudeGeometry(new THREE.Shape(d.map(([x, y]) => new THREE.Vector2(x, y))), { depth: 7, bevelEnabled: false }); ex.rotateX(-Math.PI / 2);
+          grp.add(new THREE.Mesh(ex, new THREE.MeshStandardMaterial({ color: leather, transparent: true, opacity: 0.45 })));
+        }
+        sketch = grp; scene.add(grp);
+      },
     };
 
     return () => {
-      cancelAnimationFrame(raf); ro.disconnect(); ctl.dispose(); R.domElement.removeEventListener("pointerup", click);
+      cancelAnimationFrame(raf); ro.disconnect(); ctl.dispose(); R.domElement.removeEventListener("pointerup", click); R.domElement.removeEventListener("pointerdown", down);
       scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); const mat = m.material as THREE.Material | THREE.Material[] | undefined; (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((x) => x.dispose()); });
       R.dispose(); host.replaceChildren(); api.current = null;
     };
   }, [ctx]);
 
   useEffect(() => { api.current?.setSun(sun.az, sun.alt); }, [sun, ctx]);
-  useEffect(() => { api.current?.setPlacing(placing); }, [placing, ctx]);
+  useEffect(() => { api.current?.setPicking(picking); }, [picking, ctx]);
+  useEffect(() => { api.current?.setOverlay(overlay); }, [overlay, ctx]);
+  useEffect(() => { api.current?.setDraft(draft); }, [draft, ctx]);
 
   return <div className="area-stage" ref={box} />;
 }

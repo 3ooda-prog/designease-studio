@@ -1,16 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { MAX_UPLOAD_MB } from "@/lib/uploads";
-import { planPdf, shrinkImage } from "@/lib/docPages";
+import { partsFromTags, planPdf, shrinkImage, type PageTags, type PdfPlan } from "@/lib/docPages";
+import PagePicker from "@/components/PagePicker";
 
 type Item = { name: string; state: "uploading" | "reading" | "done" | "error"; note: string };
+// asks the designer which pages of a long PDF to read and what each is; null lets Claude choose
+export type ChoosePages = (name: string, plan: PdfPlan) => Promise<PageTags | null>;
 
 // Drop any project document; it's stored privately, then Claude reads it, files it under its phase and fills
 // the project's empty details (parcel, zone, plot area and outline) from it.
-export async function uploadAndRead(projectId: string, phase: number, file: File, onState: (s: Item["state"], note: string) => void) {
+export async function uploadAndRead(projectId: string, phase: number, file: File, onState: (s: Item["state"], note: string) => void, choose?: ChoosePages) {
   const supabase = createClient();
   onState("uploading", "Uploading…");
   const path = `${projectId}/inbox/${Date.now()}-${file.name.replace(/[^\w.\-]+/g, "_")}`;
@@ -18,12 +21,12 @@ export async function uploadAndRead(projectId: string, phase: number, file: File
   if (ue) { onState("error", `Didn't upload: ${ue.message}`); return; }
   const { data: doc, error: ie } = await supabase.from("documents").insert({ project_id: projectId, phase, title: file.name.replace(/\.[^.]+$/, ""), ref: file.name, status: "have", src: "upload", storage_path: path }).select("id").single();
   if (ie || !doc) { onState("error", `Uploaded, but couldn't be listed: ${ie?.message}`); return; }
-  await readUploaded(doc.id, onState, file);
+  await readUploaded(doc.id, onState, file, choose);
 }
 
 // The browser picks the pages worth reading and sends them as small pictures, a part at a time, so no request is
 // over the AI gateway's size limit. Files it can't picture (CAD) go to the server as they are.
-async function preparePages(documentId: string, file?: File) {
+async function preparePages(documentId: string, file?: File, choose?: ChoosePages, onState?: (s: Item["state"], note: string) => void) {
   if (!file) {
     const supabase = createClient();
     const { data: row } = await supabase.from("documents").select("storage_path").eq("id", documentId).maybeSingle();
@@ -34,7 +37,14 @@ async function preparePages(documentId: string, file?: File) {
   }
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   try {
-    if (ext === "pdf") return await planPdf(file);
+    if (ext === "pdf") {
+      const plan = await planPdf(file);
+      if (!choose || plan.total <= 4) return { total: plan.total, parts: plan.parts, pictures: (pages: number[]) => plan.pictures(pages) };
+      onState?.("reading", "Choose the pages to read…");
+      const tags = await choose(file.name, plan);
+      if (!tags) return { total: plan.total, parts: plan.parts, pictures: (pages: number[]) => plan.pictures(pages) };
+      return { total: plan.total, parts: partsFromTags(tags), pictures: (pages: number[]) => plan.pictures(pages, tags) };
+    }
     if (["png", "jpg", "jpeg", "webp", "heic"].includes(ext)) {
       const pic = await shrinkImage(file);
       return { total: 1, parts: [[0]], pictures: async () => [pic] };
@@ -43,10 +53,10 @@ async function preparePages(documentId: string, file?: File) {
   return null;
 }
 
-export async function readUploaded(documentId: string, onState: (s: Item["state"], note: string) => void, file?: File) {
+export async function readUploaded(documentId: string, onState: (s: Item["state"], note: string) => void, file?: File, choose?: ChoosePages) {
   // large documents come back in parts; read each in turn, merging as they arrive
   onState("reading", "Choosing the pages to read…");
-  const prep = await preparePages(documentId, file);
+  const prep = await preparePages(documentId, file, choose, onState);
   const filled = new Set<string>();
   let title = "";
   for (let part = 0; part < 12; part++) {
@@ -65,10 +75,13 @@ export async function readUploaded(documentId: string, onState: (s: Item["state"
   onState("done", `Filed as ${title}${filled.size ? `; filled ${[...filled].join(", ")}` : ""}`);
 }
 
-export default function DocumentsDrop({ projectId, phase, unread = [] }: { projectId: string; phase: number; unread?: string[] }) {
+export default function DocumentsDrop({ projectId, phase, unread = [], readable = [] }: { projectId: string; phase: number; unread?: string[]; readable?: { id: string; title: string }[] }) {
   const router = useRouter();
   const [items, setItems] = useState<Item[]>([]);
   const [over, setOver] = useState(false);
+  const [picker, setPicker] = useState<{ name: string; plan: PdfPlan } | null>(null);
+  const answer = useRef<((t: PageTags | null) => void) | null>(null);
+  const choose: ChoosePages = (name, plan) => new Promise((done) => { answer.current = done; setPicker({ name, plan }); });
 
   async function add(list: FileList | null) {
     if (!list?.length) return;
@@ -78,15 +91,25 @@ export default function DocumentsDrop({ projectId, phase, unread = [] }: { proje
     for (const [i, f] of files.entries()) {
       const set = (state: Item["state"], note: string) => setItems((it) => it.map((x, k) => (k === start + i ? { ...x, state, note } : x)));
       if (f.size > MAX_UPLOAD_MB * 1048576) { set("error", `Over the ${MAX_UPLOAD_MB} MB limit per file. Split or compress it.`); continue; }
-      await uploadAndRead(projectId, phase, f, set);
+      await uploadAndRead(projectId, phase, f, set, choose);
     }
+    router.refresh();
+  }
+
+  const [again, setAgain] = useState("");
+  async function readAgain() {
+    const doc = readable.find((d) => d.id === again);
+    if (!doc) return;
+    const i = items.length;
+    setItems((it) => [...it, { name: doc.title, state: "reading", note: "Waiting…" }]);
+    await readUploaded(doc.id, (state, note) => setItems((it) => it.map((x, k) => (k === i ? { ...x, state, note } : x))), undefined, choose);
     router.refresh();
   }
 
   async function readPending() {
     const start = items.length;
     setItems((it) => [...it, ...unread.map((_, i) => ({ name: `Document ${i + 1} of ${unread.length}`, state: "reading" as const, note: "Waiting…" }))]);
-    for (const [i, id] of unread.entries()) await readUploaded(id, (state, note) => setItems((it) => it.map((x, k) => (k === start + i ? { ...x, state, note } : x))));
+    for (const [i, id] of unread.entries()) await readUploaded(id, (state, note) => setItems((it) => it.map((x, k) => (k === start + i ? { ...x, state, note } : x))), undefined, choose);
     router.refresh();
   }
 
@@ -105,6 +128,17 @@ export default function DocumentsDrop({ projectId, phase, unread = [] }: { proje
         <input id="add-documents-input" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.dwg,.dxf,.ifc" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
         <b>{over ? "Drop to add" : "Drop documents here, or click to choose"}</b><span>PDF or images are read automatically; CAD files are stored for the drawings layer. Up to {MAX_UPLOAD_MB} MB each.</span>
       </label>
+      {readable.length > 0 && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 12, fontSize: 13.5 }}>
+          <span style={{ color: "var(--ink-2)" }}>Read a document again, choosing its pages:</span>
+          <select value={again} onChange={(e) => setAgain(e.target.value)} aria-label="Document to read again" style={{ font: "inherit", padding: "5px 8px", borderRadius: 6, border: "1px solid var(--line)", background: "var(--surface-2)", color: "var(--ink)", maxWidth: 320 }}>
+            <option value="">Choose a document</option>
+            {readable.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+          </select>
+          <button type="button" className="btn sm ghostb" disabled={!again} onClick={readAgain}>Read again</button>
+        </div>
+      )}
+      {picker && <PagePicker key={picker.name} name={picker.name} plan={picker.plan} onDone={(t) => { setPicker(null); answer.current?.(t); answer.current = null; }} />}
       {items.length > 0 && (
         <ul style={{ listStyle: "none", margin: "12px 0 0", padding: 0, display: "flex", flexDirection: "column", gap: 6, fontSize: 13.5 }}>
           {items.map((it, i) => (

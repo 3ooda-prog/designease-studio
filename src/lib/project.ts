@@ -133,6 +133,8 @@ export async function buildProjectData({ user, project, cfg, docs, products, sel
     hasPlan: rooms.length > 0,
     hasSite: Array.isArray((project.site as { plot?: unknown[] })?.plot) && ((project.site as { plot: unknown[] }).plot.length > 2),
     estimatedSite: estimatedSite(project.plot_area),
+    // documents with a file that can be read again (to re-pick pages, or after a better reading arrives)
+    readableDocs: (docs ?? []).filter((d: any) => d.storage_path && /.(pdf|png|jpe?g|webp)$/i.test(d.storage_path)).map((d: any) => ({ id: d.id as string, title: (d.title as string) || "Document" })),
     unreadDocs: (docs ?? []).filter((d: any) => d.storage_path && (!d.read_at || /too large|limit|skipped|error|stopped|failed|^\d{3} /i.test(d.read_error ?? ""))).map((d: any) => d.id as string),
   };
 }
