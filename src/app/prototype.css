@@ -745,3 +745,8 @@ p{margin:0}
 
 /* a one-storey project has no floor toggle */
 #floors:empty { display: none; }
+
+/* mood board: Pinterest import and Claude reading the inspiration */
+.mpins { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
+.mpins .mph { font-size: 13px; color: var(--ink-2); }
+.mai p { font-size: 14px; color: var(--ink); line-height: 1.5; margin: 4px 0 0; }
