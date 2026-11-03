@@ -31,7 +31,7 @@ export default function ProjectView({ projectId, engine, markup, productIds }: P
           await supabase.from("selections").upsert({
             project_id: projectId, zone_id, surface, value,
             product_id: productIds[value] ?? null, paint_hex: surface === "paint" ? value : null,
-            feat_side: surface === "featSide" ? value : null, updated_at: new Date().toISOString(),
+            feat_side: surface === "featSide" ? value : null, source: "hand", source_doc: null, updated_at: new Date().toISOString(),
           }, { onConflict: "project_id,zone_id,surface" });
         }
       }, 400));

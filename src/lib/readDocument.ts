@@ -3,6 +3,7 @@ import { PDFDocument } from "pdf-lib";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { choosePages } from "@/lib/pagePick";
 import { onWall, newId, type InteriorSetup, type Opening, type OpeningKind } from "@/lib/openings";
+import { applyFinishes, earlierNote, finishesContext, mergeFinishes, FINISH_DOCS, FINISHES_SYSTEM, FINISHES_SCHEMA, type ApplyResult, type Finish } from "@/lib/finishes";
 
 // Reads one uploaded project document with Claude: what it is, which phase it belongs to, its key facts, and any
 // project details it settles (parcel, zone, plot area and outline, levels, rooms...). Facts only fill fields that are
@@ -43,14 +44,15 @@ type Read = {
   plot: { points: number[][]; sides: { kind: "road" | "neighbour" | "shared"; label: string }[] };
   levels: { bases: number[]; heights: number[] };
   floors: FloorRead[];
+  finishes?: Finish[];
 };
 // Page pictures made in the browser (see docPages.ts): the chosen pages of this part, as JPEGs.
-export type PagesIn = { total: number; parts: number[][]; images: { page: number; data: string; media: "image/jpeg"; tag?: string }[] } | null;
+export type PagesIn = { total: number; parts: number[][]; images: { page: number; data: string; media: "image/jpeg"; tag?: string; text?: string }[] } | null;
 
 // what a designer's page tag tells Claude
 const TAG_NOTE: Record<string, string> = {
   read: "", site: "a site plan or survey", section: "a section", elevation: "an elevation", ceiling: "a ceiling or power plan, not a floor plan",
-  schedule: "a schedule or list", legal: "a deed, permit or ID document",
+  schedule: "a schedule or list", legal: "a deed, permit or ID document", finishes: "a finishes, materials or concept board for a room",
 };
 const tagNote = (t?: string) => (!t ? "" : t.startsWith("plan:") ? `the floor plan of the ${t.slice(5)}` : TAG_NOTE[t] ?? "");
 
@@ -148,7 +150,7 @@ function mergeFloors(a: FloorRead[] = [], b: FloorRead[] = []) {
 }
 
 export async function readDocument(supabase: SupabaseClient, documentId: string, part = 0, pagesIn: PagesIn = null) {
-  const { data: doc } = await supabase.from("documents").select("id, project_id, title, storage_path, need_key").eq("id", documentId).maybeSingle();
+  const { data: doc } = await supabase.from("documents").select("id, project_id, title, storage_path, need_key, created_at").eq("id", documentId).maybeSingle();
   if (!doc?.storage_path) return { ok: false, error: "No file to read." };
   const name = doc.storage_path.split("/").pop() ?? "";
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
@@ -157,19 +159,31 @@ export async function readDocument(supabase: SupabaseClient, documentId: string,
     await supabase.from("documents").update({ read_at: new Date().toISOString(), read_error: "CAD files are kept for the drawings layer but can't be read as text yet." }).eq("id", doc.id);
     return { ok: false, error: "Not a PDF or image." };
   }
+  // the plan's rooms and the marketplace, so finishes in a design pack can be placed on the finishes plan
+  const [{ data: planRow }, { data: market }] = await Promise.all([
+    supabase.from("projects").select("plan").eq("id", doc.project_id).single(),
+    supabase.from("products").select("id, serial_id, name, brand, material_type, colour_family, size_options, uses, category, variants").eq("is_published", true).order("serial_id"),
+  ]);
+  const roomsNote = finishesContext((planRow?.plan ?? {}) as Parameters<typeof finishesContext>[0], (market ?? []) as Parameters<typeof finishesContext>[1]);
   const client = new Anthropic();
-  const ask = async (content: Anthropic.Beta.BetaContentBlockParam[]): Promise<Read> => {
+  let sent: Anthropic.Beta.BetaContentBlockParam[] = [];
+  const call = async (content: Anthropic.Beta.BetaContentBlockParam[], system: string, schema: Record<string, unknown>, text: string) => {
     const msg = await client.beta.messages.stream({
       model: "claude-opus-5-5", max_tokens: 16000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
-      output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
-      system: SYSTEM, messages: [{ role: "user", content: [...content, { type: "text", text: `File name: ${name}. Read this project document.` }] }],
+      output_config: { effort: "medium", format: { type: "json_schema", schema } },
+      system, messages: [{ role: "user", content: [...content, { type: "text", text }] }],
     }).finalMessage();
     if (msg.stop_reason !== "end_turn") throw new Error(`Claude stopped early (${msg.stop_reason}).`);
     return JSON.parse(msg.content.flatMap((x) => (x.type === "text" ? [x.text] : [])).join(""));
   };
+  const ask = async (content: Anthropic.Beta.BetaContentBlockParam[]): Promise<Read> => {
+    sent = content;
+    return call(content, SYSTEM, SCHEMA, `File name: ${name}. Read this project document.`);
+  };
   const pdf = (buf: Buffer): Anthropic.Beta.BetaContentBlockParam => ({ type: "document", source: { type: "base64", media_type: "application/pdf", data: buf.toString("base64") } });
   const pics = (list: NonNullable<PagesIn>["images"], total: number): Anthropic.Beta.BetaContentBlockParam[] =>
-    list.flatMap((p) => [{ type: "text" as const, text: `Page ${p.page + 1} of ${total}${tagNote(p.tag) ? ` (the designer marked it as ${tagNote(p.tag)})` : ""}:` }, { type: "image" as const, source: { type: "base64" as const, media_type: p.media, data: p.data } }]);
+    list.flatMap((p) => [{ type: "text" as const, text: `Page ${p.page + 1} of ${total}${tagNote(p.tag) ? ` (the designer marked it as ${tagNote(p.tag)})` : ""}:${p.text ? `
+Text printed on the page: ${p.text.slice(0, 2000)}` : ""}` }, { type: "image" as const, source: { type: "base64" as const, media_type: p.media, data: p.data } }]);
 
   let read: Read, parts = 1, note = "";
   try {
@@ -215,6 +229,19 @@ export async function readDocument(supabase: SupabaseClient, documentId: string,
   }
   const last = part >= parts - 1;
 
+  // a design pack, concept board or drawing set: a second, focused reading of the same pages for room finishes
+  const kind = part === 0 ? read.doc_type : null;
+  const earlier = part > 0 ? (((await supabase.from("documents").select("extracted").eq("id", doc.id).single()).data?.extracted ?? {}) as { finishes?: Finish[] }).finishes : [];
+  if (roomsNote && sent.length && (kind ? FINISH_DOCS.has(kind) : true)) {
+    try {
+      read.finishes = (await call(sent, FINISHES_SYSTEM, FINISHES_SCHEMA, `${roomsNote}${earlierNote(earlier)}
+
+File name: ${name}. List the room finishes on these pages.`)).finishes ?? [];
+    } catch (e) {
+      note = [note, `Finishes weren't read: ${e instanceof Error ? e.message : String(e)}`].filter(Boolean).join(" ");
+    }
+  }
+
   // the document row: what it is, its phase, its facts (later parts add facts and fill gaps)
   const { data: prev } = await supabase.from("documents").select("extracted, facts").eq("id", doc.id).single();
   const first = part === 0 || !prev?.extracted;
@@ -223,10 +250,11 @@ export async function readDocument(supabase: SupabaseClient, documentId: string,
   const facts = [...((first ? [] : prev?.facts ?? []) as string[][]), ...read.facts.map((x) => [x.label, x.value])]
     .filter((x, i, all) => all.findIndex((y) => y[0].toLowerCase() === x[0].toLowerCase()) === i).slice(0, 12);
   const floorsRead = first ? read.floors ?? [] : mergeFloors(prior?.floors, read.floors);
+  const finishesRead = first ? read.finishes ?? [] : mergeFinishes(prior?.finishes, read.finishes);
   await supabase.from("documents").update({
     ...(first ? { title: read.title || doc.title, ref: read.summary || name, need_key: type, phase: type && PHASE_OF[type] != null ? PHASE_OF[type] : undefined } : {}),
     facts: facts.length ? facts : null, status: "have", src: "upload",
-    extracted: first ? read : { ...prior, ...read, title: prior?.title || read.title, doc_type: prior?.doc_type ?? read.doc_type, floors: floorsRead },
+    extracted: first ? read : { ...prior, ...read, title: prior?.title || read.title, doc_type: prior?.doc_type ?? read.doc_type, floors: floorsRead, finishes: finishesRead },
     read_at: last ? new Date().toISOString() : null, read_error: note || null,
   }).eq("id", doc.id);
 
@@ -286,5 +314,13 @@ export async function readDocument(supabase: SupabaseClient, documentId: string,
   if (Object.keys(patch).length) await supabase.from("projects").update(patch).eq("id", project.id);
   for (const l of layers) await supabase.from("project_layers").upsert({ project_id: project.id, ...l, updated_at: new Date().toISOString() }, { onConflict: "project_id,layer" });
 
-  return { ok: true, title: read.title || prior?.title, type, filled: Object.keys(patch).map((k) => (k === "plan" ? "rooms" : k)), part, parts, done: last };
+  // finishes in a design pack go straight onto the finishes plan (a person's later choice is kept)
+  let finishes: ApplyResult | null = null;
+  if (finishesRead.length) {
+    finishes = await applyFinishes(supabase, project.id, { id: doc.id, title: read.title || prior?.title || doc.title, created_at: doc.created_at }, finishesRead, ((patch.plan ?? project.plan ?? {}) as Parameters<typeof applyFinishes>[4]));
+  }
+  const filled = Object.keys(patch).map((k) => (k === "plan" ? "rooms" : k));
+  if (finishes?.applied.length) filled.push(`${finishes.applied.length} finish${finishes.applied.length > 1 ? "es" : ""} on the finishes plan`);
+
+  return { ok: true, title: first ? read.title : prior?.title || read.title, type, filled, part, parts, done: last, finishes };
 }

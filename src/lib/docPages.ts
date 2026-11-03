@@ -6,7 +6,7 @@ import { openPdf } from "@/lib/pdfCatalogue";
 import { choosePages, PAGES_PER_PART } from "@/lib/pagePick";
 
 const LONG_SIDE = 1600, QUALITY = 0.8, THUMB = 220;
-export type PagePic = { page: number; data: string; media: "image/jpeg"; tag?: string };
+export type PagePic = { page: number; data: string; media: "image/jpeg"; tag?: string; text?: string };
 // what the designer says a page is; floor plans carry their storey ("plan:Mezzanine")
 export type PageTags = Record<number, string>;
 
@@ -33,7 +33,8 @@ export async function planPdf(file: File) {
   }
   async function pictures(pages: number[], tags: PageTags = {}): Promise<PagePic[]> {
     const out: PagePic[] = [];
-    for (const i of pages) out.push({ page: i, data: toJpeg(await render(i, LONG_SIDE)), media: "image/jpeg", ...(tags[i] ? { tag: tags[i] } : {}) });
+    // the page's printed words go too, so product names and codes on a board are read exactly
+    for (const i of pages) out.push({ page: i, data: toJpeg(await render(i, LONG_SIDE)), media: "image/jpeg", ...(tags[i] ? { tag: tags[i] } : {}), ...(texts[i]?.trim() ? { text: texts[i].replace(/s+/g, " ").trim().slice(0, 2000) } : {}) });
     return out;
   }
   // a small preview for choosing pages

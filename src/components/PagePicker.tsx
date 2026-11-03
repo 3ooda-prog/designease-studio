@@ -11,7 +11,7 @@ export const TAGS: [string, string][] = [
   ["plan:Ground floor", "Ground floor plan"], ["plan:Mezzanine", "Mezzanine plan"], ["plan:First floor", "First floor plan"],
   ["plan:Second floor", "Second floor plan"], ["plan:Roof", "Roof plan"],
   ["site", "Site plan or survey"], ["section", "Section"], ["elevation", "Elevation"], ["ceiling", "Ceiling or power plan"],
-  ["schedule", "Schedule or list"], ["legal", "Deed, permit or ID"],
+  ["finishes", "Finishes or concept board"], ["schedule", "Schedule or list"], ["legal", "Deed, permit or ID"],
 ];
 
 export default function PagePicker({ name, plan, onDone }: { name: string; plan: PdfPlan; onDone: (tags: PageTags | null) => void }) {
@@ -32,7 +32,7 @@ export default function PagePicker({ name, plan, onDone }: { name: string; plan:
       <div className="pp-head">
         <div>
           <h2>Which pages should Claude read?</h2>
-          <p>{name}: {plan.total} pages. Claude picked the ones ticked below. Mark floor plans with their storey so the rooms are traced on the right level, and skip mood boards or photos.</p>
+          <p>{name}: {plan.total} pages. Claude picked the ones ticked below. Mark floor plans with their storey so the rooms are traced on the right level. Keep concept and material boards: their finishes go onto the finishes plan.</p>
         </div>
       </div>
       <ol className="pp-grid">

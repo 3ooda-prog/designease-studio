@@ -64,7 +64,8 @@ export async function loadProject(slug: string) {
   const [{ data: cfg }, { data: docs }, { data: products }, { data: sels }, { data: miles }, { data: profile }] = await Promise.all([
     supabase.from("app_config").select("key, value").in("key", ["stages", "phases"]),
     supabase.from("documents").select("id, phase, title, ref, src, meta, facts, has_sheets, action, status, need_key, storage_path, read_at, read_error").eq("project_id", project.id).order("created_at"),
-    supabase.from("products").select("id, serial_id, name, category, material_type, colour_family, country_of_origin, origin, finish, thickness_mm, size_options, price, price_status, uses, anti_slip, images, variants, render").eq("is_published", true).order("serial_id"),
+    // the marketplace, plus the products this project's design pack specified that are still being sourced
+    supabase.from("products").select("id, serial_id, name, category, material_type, colour_family, country_of_origin, origin, finish, thickness_mm, size_options, price, price_status, uses, anti_slip, images, variants, render").or(`is_published.eq.true,project_id.eq.${project.id}`).order("serial_id"),
     supabase.from("selections").select("zone_id, surface, value").eq("project_id", project.id),
     supabase.from("milestones").select("stage, name, amount_bhd, status, note").eq("project_id", project.id).order("stage"),
     supabase.from("profiles").select("full_name, role, studios(name)").eq("id", user!.id).maybeSingle(),
