@@ -65,3 +65,9 @@
 .pd-3dbar label { display: flex; align-items: center; gap: 6px; }
 .pd-3dbar select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); }
 .pd-3dbar small { color: var(--ink-3); margin-left: auto; }
+.pd-light button { display: inline-flex; align-items: center; gap: 5px; }
+.pd-light i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.pd-light .lt-day { background: #FFF4E6; box-shadow: 0 0 0 1px var(--line-2); }
+.pd-light .lt-warm { background: #FFC58A; }
+.pd-light .lt-cool { background: #CFE0FF; box-shadow: 0 0 0 1px var(--line-2); }
+.pd-light .lt-evening { background: linear-gradient(135deg, #FFB070 50%, #7D8FB5 50%); }

@@ -44,3 +44,6 @@ next-env.d.ts
 # netlify
 .netlify
 
+
+# offline snapshots built by scripts/snapshot
+/exports

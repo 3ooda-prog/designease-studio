@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { borrowFrom, colours, isCloseUp, primaryImage, sortVariants, tintImage, type Variant } from "@/lib/variants";
 import { drawFace, hexFromName } from "@/lib/tileFace";
-import Tile3D, { parseSize } from "./Tile3D";
+import Tile3D, { LIGHT_LABEL, parseSize, PLACE_LABEL, type TileLight, type TilePlace } from "./Tile3D";
 import "./product.css";
 
 export type MarketProduct = {
@@ -113,7 +113,9 @@ function DialogBody({ p, initial, onClose }: { p: MarketProduct; initial?: strin
   const sizes = p.size_options.join(", ");
   // the tile in 3D, from what the catalogue states: its sizes, thicknesses and finishes, and the close-up on its face
   const sizeList = p.size_options.map((s) => ({ s, cm: parseSize(s) })).filter((x): x is { s: string; cm: [number, number] } => !!x.cm);
-  const [view, setView] = useState<"tile" | "laid" | "photo">(sizeList.length ? "tile" : "photo");
+  const [view, setView] = useState<"3d" | "photo">(sizeList.length ? "3d" : "photo");
+  const [place, setPlace] = useState<TilePlace>("turn");
+  const [light, setLight] = useState<TileLight>("day");
   const [size, setSize] = useState(sizeList.find((x) => Math.max(...x.cm) <= 130)?.s ?? sizeList[0]?.s);
   const [thick, setThick] = useState(p.thickness_mm[0] ?? 10);
   const [finish, setFinish] = useState(p.finish[0] ?? "Matt");
@@ -126,20 +128,21 @@ function DialogBody({ p, initial, onClose }: { p: MarketProduct; initial?: strin
     <div className="pd-in">
       <div className="pd-gal">
         <div className="pd-main">
-          {spec && view !== "photo" ? <Tile3D spec={spec} laid={view === "laid"} />
+          {spec && view === "3d" ? <Tile3D spec={spec} place={place} light={light} />
             : shown ? <Picture src={shown} tiled={tiled && shown === src} alt={`${p.name}${v ? `, ${v.colour}` : ""}`} /> : <div style={{ width: "100%", height: "100%", background: v?.hex ?? "var(--sunk)" }} />}
           {view === "photo" && approximate && shown === src && <span className="note-ap">Colour approximated from another colour&apos;s photo</span>}
           {view === "photo" && drawn && shown === src && <span className="note-ap">Drawn from the product&apos;s colour and pattern; close-up photo to come</span>}
           {spec && (
             <div className="pd-view seg" role="group" aria-label="How to show it">
-              <button type="button" aria-pressed={view === "tile"} onClick={() => setView("tile")}>Tile</button>
-              <button type="button" aria-pressed={view === "laid"} onClick={() => setView("laid")}>Laid</button>
+              <button type="button" aria-pressed={view === "3d"} onClick={() => setView("3d")}>3D</button>
               <button type="button" aria-pressed={view === "photo"} onClick={() => setView("photo")}>Photos</button>
             </div>
           )}
         </div>
-        {spec && view !== "photo" && (
+        {spec && view === "3d" && (
           <div className="pd-3dbar">
+            <label><span>Show it</span><select value={place} onChange={(e) => setPlace(e.target.value as TilePlace)}>{(Object.keys(PLACE_LABEL) as TilePlace[]).map((k) => <option key={k} value={k}>{k === "turn" ? "Turning" : `On a ${PLACE_LABEL[k].toLowerCase()}`}</option>)}</select></label>
+            <div className="seg pd-light" role="group" aria-label="Light">{(Object.keys(LIGHT_LABEL) as TileLight[]).map((k) => <button key={k} type="button" aria-pressed={light === k} onClick={() => setLight(k)}><i className={`lt-${k}`} aria-hidden="true" />{LIGHT_LABEL[k]}</button>)}</div>
             {sizeList.length > 1 ? <label><span>Size</span><select value={size} onChange={(e) => setSize(e.target.value)}>{sizeList.map((x) => <option key={x.s} value={x.s}>{x.cm[0]} × {x.cm[1]} cm</option>)}</select></label> : <span>{cm![0]} × {cm![1]} cm</span>}
             {p.thickness_mm.length > 1 ? <label><span>Thickness</span><select value={thick} onChange={(e) => setThick(Number(e.target.value))}>{p.thickness_mm.map((t) => <option key={t} value={t}>{t} mm</option>)}</select></label> : <span>{thick} mm</span>}
             {p.finish.length > 1 ? <label><span>Finish</span><select value={finish} onChange={(e) => setFinish(e.target.value)}>{p.finish.map((f) => <option key={f}>{f}</option>)}</select></label> : <span>{finish}</span>}

@@ -1,0 +1,6 @@
+/* the offline snapshot's own chrome */
+.snap-bar .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.snap-bar nav { flex-wrap: wrap; }
+.snap-lead { color: var(--ink-2); margin: 6px 0 18px; max-width: 72ch; }
+.snap-note { padding-block: 16px 48px; }
+.snap-note p { color: var(--ink-2); font-size: 14px; max-width: 80ch; }
