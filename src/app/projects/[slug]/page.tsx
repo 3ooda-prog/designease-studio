@@ -20,7 +20,7 @@ async function Project({ params }: { params: PageProps<"/projects/[slug]">["para
   const data = await loadProject(slug);
   if (!data) notFound();
   const { project: p } = data;
-  const header = [p.name, p.parcel && `parcel ${p.parcel}`, p.land_class && `zone ${p.land_class.split(",")[0]}`, p.plot_area && `${Math.round(p.plot_area)} m²`].filter(Boolean).join(", ");
+  const header = [p.name, p.parcel && `parcel ${p.parcel}`, p.land_class && !/^(from the benayat file|zoning to confirm)/i.test(p.land_class) && `zone ${p.land_class.split(",")[0]}`, p.plot_area && `${Math.round(p.plot_area)} m²`].filter(Boolean).join(", ");
 
   return (
     <div id={data.hasPlan ? "v-project" : "v-lite"}>

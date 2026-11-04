@@ -106,7 +106,7 @@ const one=x=>x.toFixed(1),bd3=x=>x.toFixed(3),bd0=x=>'BD '+Math.round(x).toLocal
 /* ---- tile textures (shared by the swatches and the rendered plan) ---- */
 function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
 function shade(hex,a){const n=parseInt(hex.slice(1),16);let r=n>>16,g=n>>8&255,b=n&255;const f=a<0?0:255,p=Math.abs(a);r=Math.round((f-r)*p+r);g=Math.round((f-g)*p+g);b=Math.round((f-b)*p+b);return`rgb(${r},${g},${b})`;}
-const TEX={};
+const TEX={};const tbc=T=>T.ps==='tbc'||!T.rate,noSize=T=>/to confirm/i.test(String(T.size));
 function tileTex(key){
   if(TEX[key])return TEX[key];
   const T=TILES[key];const nx=Math.max(2,Math.ceil(1.2/T.tw)),ny=Math.max(2,Math.ceil(1.2/T.th));
@@ -435,9 +435,9 @@ function renderPanel(){
     const t=sel.surf==='floor'?'floor':sel.surf==='wall'?'wall':'clad';
     document.getElementById('market').innerHTML=(sel.surf==='feat'?sideHTML(z):'')+marketHTML(z,t,cur);
     const U=c.T?unitOf(c.T):'';
-    det.innerHTML=cur?`<div class="detail"><div class="lead"><span>${c.T.name}</span><b>${bd0(c.tot)}</b></div>
+    det.innerHTML=cur?`<div class="detail"><div class="lead"><span>${c.T.name}</span><b>${tbc(c.T)?'Price TBC':bd0(c.tot)}</b></div>
     <dl class="specs"><dt>Material</dt><dd>${c.T.mat}, ${c.T.finish.toLowerCase()}</dd><dt>Size</dt><dd>${c.T.size}, ${c.T.thick} mm thick</dd><dt>Origin</dt><dd>${c.T.origin}</dd>${c.T.kind==='marble'?`<dt>Veining</dt><dd>${VEIN[c.T.vein]}</dd>`:''}${c.T.anti?'<dt>Slip rating</dt><dd>R11, suits wet and outdoor floors</dd>':''}</dl>
-    <div class="facts"><div><span>Area</span><b>${one(c.a)} m²</b></div><div><span>With ${Math.round(waste*100)}% for cuts</span><b>${one(c.need)} m²</b></div><div><span>${U==='m²'?'To order':cap(U)}</span><b>${c.n.toLocaleString('en-US')}${U==='m²'?' m²':''}</b></div><div><span>About per ${U==='panels'?'panel':U==='m²'?'m²':'tile'}</span><b>BD ${bd3(c.pt)}</b></div></div>
+    <div class="facts"><div><span>Area</span><b>${one(c.a)} m²</b></div><div><span>With ${Math.round(waste*100)}% for cuts</span><b>${one(c.need)} m²</b></div><div><span>${U==='m²'?'To order':cap(U)}</span><b>${noSize(c.T)&&U!=='m²'?'Once the size is confirmed':c.n.toLocaleString('en-US')+(U==='m²'?' m²':'')}</b></div><div><span>About per ${U==='panels'?'panel':U==='m²'?'m²':'tile'}</span><b>${tbc(c.T)?'To confirm':'BD '+bd3(c.pt)}</b></div></div>
     <div class="dfoot"><p class="note">For the ${label.toLowerCase()}. Estimate until the supplier confirms.</p><button type="button" class="clear" data-act="remove">Remove</button></div></div>`
     :`<div class="empty">${sel.surf==='feat'?`Pick the wall, then a cladding for the ${label.toLowerCase()}. Area, panel count and an estimate appear here.`:`Pick a tile for the ${label.toLowerCase()}. Area, tile count and an estimate appear here.`}</div>`;
   }
@@ -447,7 +447,7 @@ function renderPanel(){
 function renderList(){
   let all=0,feats=0,tot=0;const groups=Object.values(GROUPS).map(g=>{const items=[];g.zones.forEach(z=>surfsOf(z).forEach(s=>{const c=calc(z,s);if(c.done){if(s==='feat')feats++;else all++;tot+=c.tot;items.push({z,s,c,key:choices[z.id+':'+s]});}}));return{g,items};}).filter(x=>x.items.length);
   const what=i=>i.s==='feat'?`feature wall, ${SIDE_LAB[featSide(i.z)].toLowerCase()}`:surfLabel(i.z,i.s).toLowerCase();
-  document.getElementById('list').innerHTML=groups.length?groups.map(x=>`<div class="grp"><h4>${x.g.name} <span style="font-family:var(--body);font-size:12.5px;color:var(--ink-3)">${PLAN[x.g.floor].name}</span></h4>${x.items.map(i=>`<div class="item" role="button" tabindex="0" data-z="${i.z.id}" data-s="${i.s}">${i.s==='paint'?`<i class="psq" style="background:${i.key}"></i>`:`<img src="${TEX[i.key].url}" alt="">`}<div class="a">${x.g.zones.length>1?i.z.name+', ':''}${what(i)}<small>${i.s==='paint'?`${paintName(i.key)}, ${i.key}`:`${i.c.T.name}, ${i.c.T.size}`}</small></div><div class="q">${i.s==='paint'?`${one(i.c.a)} m², ${i.c.L} L`:`${one(i.c.need)} m², ${i.c.n.toLocaleString('en-US')} ${unitOf(i.c.T)==='m²'?'m² to order':unitOf(i.c.T)}`}</div><div class="v">${bd0(i.c.tot)}</div></div>`).join('')}</div>`).join('')
+  document.getElementById('list').innerHTML=groups.length?groups.map(x=>`<div class="grp"><h4>${x.g.name} <span style="font-family:var(--body);font-size:12.5px;color:var(--ink-3)">${PLAN[x.g.floor].name}</span></h4>${x.items.map(i=>`<div class="item" role="button" tabindex="0" data-z="${i.z.id}" data-s="${i.s}">${i.s==='paint'?`<i class="psq" style="background:${i.key}"></i>`:`<img src="${TEX[i.key].url}" alt="">`}<div class="a">${x.g.zones.length>1?i.z.name+', ':''}${what(i)}<small>${i.s==='paint'?`${paintName(i.key)}, ${i.key}`:`${i.c.T.name}, ${i.c.T.size}`}</small></div><div class="q">${i.s==='paint'?`${one(i.c.a)} m², ${i.c.L} L`:`${one(i.c.need)} m², ${noSize(i.c.T)&&unitOf(i.c.T)!=='m²'?'size to confirm':i.c.n.toLocaleString('en-US')+' '+(unitOf(i.c.T)==='m²'?'m² to order':unitOf(i.c.T))}`}</div><div class="v">${tbc(i.c.T)?'Price TBC':bd0(i.c.tot)}</div></div>`).join('')}</div>`).join('')
     :`<div class="s-empty">Nothing chosen yet. The living room is open beside the plan: pick its floor tile to start.</div>`;
   document.getElementById('sCount').textContent=`${all} of ${SURF_TOTAL} surfaces chosen across ${Object.keys(PLAN).length} floor${Object.keys(PLAN).length>1?'s':''}${feats?`, plus ${feats} feature wall${feats>1?'s':''}`:''}`;
   document.getElementById('sTotal').textContent=bd0(tot);

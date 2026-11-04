@@ -4,3 +4,4 @@
 .snap-lead { color: var(--ink-2); margin: 6px 0 18px; max-width: 72ch; }
 .snap-note { padding-block: 16px 48px; }
 .snap-note p { color: var(--ink-2); font-size: 14px; max-width: 80ch; }
+.snap-docs { display: flex; justify-content: flex-end; padding-block: 10px; }

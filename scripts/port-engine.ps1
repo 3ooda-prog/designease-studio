@@ -81,6 +81,13 @@ $p = Swap $p 'const PROJ=SITES[0];' 'const PROJ=D.site;'
 # uploaded documents open from the documents panel and the phase lists
 $p = Swap $p 'const open=d.facts||d.sheets||d.action;' 'const open=d.facts||d.sheets||d.action||d.url;'
 $p = Swap $p "const b=e.target.closest('[data-doc]');if(!b)return;const d=DOCS[+b.dataset.doc];" "const b=e.target.closest('[data-doc]');if(!b)return;const d=DOCS[+b.dataset.doc];if(d.url){window.open(d.url,'_blank','noopener');return;}"
+# unpriced products read Price TBC, and tile counts wait for a size
+$p = Swap $p 'const TEX={};' 'const TEX={};const tbc=T=>T.ps===''tbc''||!T.rate,noSize=T=>/to confirm/i.test(String(T.size));'
+$p = Swap $p 'det.innerHTML=cur?`<div class="detail"><div class="lead"><span>${c.T.name}</span><b>${bd0(c.tot)}</b></div>' 'det.innerHTML=cur?`<div class="detail"><div class="lead"><span>${c.T.name}</span><b>${tbc(c.T)?''Price TBC'':bd0(c.tot)}</b></div>'
+$p = Swap $p '<div><span>About per ${U===''panels''?''panel'':U===''m²''?''m²'':''tile''}</span><b>BD ${bd3(c.pt)}</b></div></div>' '<div><span>About per ${U===''panels''?''panel'':U===''m²''?''m²'':''tile''}</span><b>${tbc(c.T)?''To confirm'':''BD ''+bd3(c.pt)}</b></div></div>'
+$p = Swap $p '<div class="v">${bd0(i.c.tot)}</div></div>`' '<div class="v">${tbc(i.c.T)?''Price TBC'':bd0(i.c.tot)}</div></div>`'
+$p = Swap $p '<b>${c.n.toLocaleString(''en-US'')}${U===''m²''?'' m²'':''''}</b></div>' '<b>${noSize(c.T)&&U!==''m²''?''Once the size is confirmed'':c.n.toLocaleString(''en-US'')+(U===''m²''?'' m²'':'''')}</b></div>'
+$p = Swap $p ', ${i.c.n.toLocaleString(''en-US'')} ${unitOf(i.c.T)===''m²''?''m² to order'':unitOf(i.c.T)}`}' ', ${noSize(i.c.T)&&unitOf(i.c.T)!==''m²''?''size to confirm'':i.c.n.toLocaleString(''en-US'')+'' ''+(unitOf(i.c.T)===''m²''?''m² to order'':unitOf(i.c.T))}`}'
 # floors come from the project's plan: a storey of only stairs still opens, and the instruction box knows mezzanines
 $p = Swap $p "const first=Object.values(ZONES).find(z=>z.floor===curFloor&&!['stair','lobby','entry'].includes(z.type));" "const first=Object.values(ZONES).find(z=>z.floor===curFloor&&!['stair','lobby','entry'].includes(z.type))??Object.values(ZONES).find(z=>z.floor===curFloor);"
 $p = Swap $p "const FLW=[[/\b(ground|downstairs)\b/,'G']," "const FLW=[[/\b(mezz?anine|mezz)\b/,'M'],[/\b(ground|downstairs)\b/,'G'],"
@@ -130,6 +137,7 @@ $m = Swap $m 'aria-label="3D view of Saar Villa. Drag to turn it."' 'aria-label=
 $m = [regex]::Replace($m, '(?s)<section class="status" aria-label="Project status">.*?</section>', '${v.statusHTML}')
 $m = Swap $m '<p>Al Janabiyah villa, grouped by phase</p>' '<p>${e(v.name)}, grouped by phase</p>'
 $m = [regex]::Replace($m, '(?s)(<div class="seg" role="group" aria-label="Floor" id="floors">\s*).*?(\s*</div>)', '$1$${v.floorsHTML}$2')
+$m = Swap $m '<p>Rooms traced from signed drawings A-02 to A-04. Drag to turn, double-click a room to stand in it.</p>' '<p>${e(v.planNote ?? ''Rooms traced from the drawings.'')} Drag to turn, double-click a room to stand in it.</p>'
 $markupOut = @"
 // Project view markup, generated from the DesignEase migration prototype by scripts/port-engine.ps1.
 // The engine in project.js drives these elements by id, exactly as the prototype did.

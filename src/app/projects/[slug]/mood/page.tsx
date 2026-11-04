@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { connection } from "next/server";
 import TopBar from "@/components/TopBar";
 import { createClient } from "@/lib/supabase/server";
 import { PRODUCT_FIELDS } from "@/lib/products";
@@ -13,6 +14,7 @@ export default function Page({ params }: PageProps<"/projects/[slug]/mood">) {
 
 async function Mood({ params }: { params: PageProps<"/projects/[slug]/mood">["params"] }) {
   const { slug } = await params;
+  await connection(); // signed-in data, read per request
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   const { data: project } = await supabase.from("projects").select("id, slug, name, phase, clients(name)").eq("slug", slug).maybeSingle();

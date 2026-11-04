@@ -24,7 +24,7 @@ function catRows(p: Product) {
   const r = p.render ?? {};
   const fin = p.finish?.[0] === "Matt" ? "Matte" : p.finish?.[0];
   const row = (id: string, name: string, hex: string | null, face: string | null, sample: string | null, tiles: [number, number] | null) =>
-    [id, name, p.material_type ?? "Tile", (hex ? colourFamily(hex) : p.colour_family) ?? "Grey", p.country_of_origin ?? p.origin ?? "Origin to confirm",
+    [id, name, materialName(p.material_type), (hex ? colourFamily(hex) : p.colour_family) ?? "Grey", p.country_of_origin ?? p.origin ?? "Origin to confirm",
       FINISHES.includes(fin ?? "") ? fin : "Matte", p.thickness_mm?.[0] ?? 10, p.size_options?.[0] ?? "Size to confirm", r.tw ?? 0.6, r.th ?? 0.6,
       p.price ?? 0, r.kind ?? "plain", hex ?? r.base ?? "#BDB8B0", r.vein ?? 0, r.veinCol ?? "", p.uses ?? [], p.anti_slip ? 1 : 0, p.price_status, face, sample, tiles];
   const vs = (p.variants ?? []) as Variant[];
@@ -82,6 +82,19 @@ function floorButtons(plan: Record<string, { name?: string; level?: string; room
   return fl.map(([k, f], i) => `<button type="button" data-f="${esc(k)}" aria-pressed="${i === 0}">${esc((f.name ?? k).replace(/\s+floor$/i, ""))}</button>`).join("");
 }
 
+// where the finishes plan's rooms came from: checked by the studio, traced from uploaded plans, or the signed set
+function planNote(from?: string) {
+  if (from === "hand") return "Rooms as checked by the studio in the room list.";
+  if (from) return "Rooms traced by Claude from the uploaded floor plans.";
+  return "Rooms traced from signed drawings A-02 to A-04.";
+}
+// catalogues spell the same body three ways; the filter shows one
+function materialName(m: string | null) {
+  if (!m) return "Tile";
+  if (/gres|white.?body/i.test(m) && /white/i.test(m)) return "Gres (white body)";
+  return m;
+}
+
 type Rows = { user: { email?: string } | null; project: any; cfg: any[] | null; docs: any[] | null; products: any[] | null; sels: any[] | null; miles: any[] | null; profile: any };
 
 export async function buildProjectData({ user, project, cfg, docs, products, sels, miles, profile }: Rows) {
@@ -110,7 +123,7 @@ export async function buildProjectData({ user, project, cfg, docs, products, sel
     <div class="metric"><span>Built</span><b>${Math.round(project.built_pct)}%</b><div class="meter" aria-hidden="true"><i style="width:${Math.round(project.built_pct)}%"></i></div></div>
     <div class="metric"><span>Released to contractor</span><b>${bd(sum(released))}</b><small>${esc(released.map((m) => m.note ?? m.name).join(", ") || "Nothing released yet")}</small></div>
     <div class="metric"><span>Held for inspection</span><b${held.length ? ' class="warn"' : ""}>${bd(sum(held))}</b><small>${esc(held.map((m) => m.note ?? m.name).join(", ") || "Nothing held")}</small></div>
-    <div class="metric"><span>Design audits this month</span><b>${project.audits_done} of ${project.audits_quota}</b><small>${project.audits_done < project.audits_quota ? "Next visit after the inspection" : "All visits done"}</small></div>
+    <div class="metric"><span>Design audits this month</span><b>${project.audits_quota ? `${project.audits_done} of ${project.audits_quota}` : "None booked"}</b><small>${!project.audits_quota ? "Visits are booked once construction starts" : project.audits_done < project.audits_quota ? "Next visit after the inspection" : "All visits done"}</small></div>
   </div>
 </section>`;
 
@@ -127,9 +140,9 @@ export async function buildProjectData({ user, project, cfg, docs, products, sel
       stages: config.stages ?? [], phases: config.phases ?? [], paints, cat, plan, planCenter, weekLine, sheets, choices,
       waste: Number(project.waste ?? 0.1),
       site: { ...(project.site as object), name: project.name, stageNow: project.stage_now, phase: project.phase },
-      docs: (docs ?? []).map((d) => ({ p: d.phase, t: d.title, ref: d.ref ?? "", src: d.src ?? (d.status === "have" ? "upload" : "pending"), meta: d.meta ?? undefined, facts: d.facts ?? undefined, sheets: d.has_sheets || undefined, action: d.action ?? undefined, status: d.status, id: d.storage_path ? d.id : undefined, url: d.storage_path ? `/api/documents/${d.id}` : undefined })),
+      docs: (docs ?? []).filter((d) => project.is_sample || d.status !== "example").map((d) => ({ p: d.phase, t: d.title, ref: d.ref ?? "", src: d.src ?? (d.status === "have" ? "upload" : "pending"), meta: d.meta ?? undefined, facts: d.facts ?? undefined, sheets: d.has_sheets || undefined, action: d.action ?? undefined, status: d.status, id: d.storage_path ? d.id : undefined, url: d.storage_path ? `/api/documents/${d.id}` : undefined })),
     },
-    markup: { name: project.name, statusHTML, floorsHTML: floorButtons(plan) },
+    markup: { name: project.name, statusHTML, floorsHTML: floorButtons(plan), planNote: planNote((project.site as { planFrom?: string } | null)?.planFrom) },
     productIds,
     hasPlan: rooms.length > 0,
     hasSite: Array.isArray((project.site as { plot?: unknown[] })?.plot) && ((project.site as { plot: unknown[] }).plot.length > 2),

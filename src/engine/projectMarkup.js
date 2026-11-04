@@ -61,7 +61,7 @@ ${v.statusHTML}
     <div class="work">
       <div class="board">
         <div class="board-head">
-          <div><h3 id="planTitle">Ground floor</h3><p>Rooms traced from signed drawings A-02 to A-04. Drag to turn, double-click a room to stand in it.</p></div>
+          <div><h3 id="planTitle">Ground floor</h3><p>${e(v.planNote ?? 'Rooms traced from the drawings.')} Drag to turn, double-click a room to stand in it.</p></div>
           <div class="seg" role="group" aria-label="Plan lighting" id="planLight">
             <button type="button" data-m="day" aria-pressed="true">Daylight</button>
             <button type="button" data-m="eve" aria-pressed="false">Evening</button>

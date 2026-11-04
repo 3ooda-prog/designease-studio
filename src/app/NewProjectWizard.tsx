@@ -51,12 +51,17 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
   const state = (id: string) => docs[id] ?? "missing";
   const has = (id: string) => state(id) === "have";
   const plot = has("survey"), floors = has("arch") || has("cad"), cad = has("cad");
-  const layers: [string, string, boolean][] = [
+  const interior = w.scope === "interior";
+  const layers: [string, string, boolean][] = interior ? [
+    ["Unit outline and rooms", floors ? (cad ? "Exact from CAD" : "Traced from the floor plans, then you check them in the room list") : "Waiting for the interior floor plans", floors],
+    ["Doors, windows and shopfront", floors ? "Read from the floor plans; you can set them by hand" : "Estimated at the entrance until plans arrive", floors],
+    ["Mezzanines and stairs", floors ? "From the plans of each storey" : "Added when a plan shows them", floors],
+    ["The block around it", w.maps.trim() ? "From the maps link: roads, neighbours and sun" : "Add the maps link to see it", !!w.maps.trim()]] : [
     ["Plot and boundary", plot ? (cad ? "Exact from CAD" : "Traced, then you confirm") : "Waiting for the survey certificate", plot],
     ["Floors and rooms", floors ? (cad ? "Exact from CAD" : "Traced, then you confirm") : "Waiting for architectural drawings", floors],
     ["Windows and doors", floors ? (cad ? "Exact from CAD" : "Read from the elevations") : "Drawn as solid walls until drawings arrive", floors],
     ["Landscape", "You add it in the design editor", true]];
-  const mode = plot && floors ? "Full model" : plot ? "Land only" : "Estimated plot";
+  const mode = interior ? (floors ? "Full model" : "Estimated space") : plot && floors ? "Full model" : plot ? "Land only" : "Estimated plot";
   const set = (k: keyof typeof blank) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setW({ ...w, [k]: e.target.value, ...(k === "type" ? { scope: scopeFor(e.target.value) } : {}) });
 
@@ -228,9 +233,9 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
               </>}
               {w.step === 3 && <>
                 <h3>What the 3D can show</h3>
-                <p className="wlead">The house is only drawn from documents. Anything we don&apos;t have stays plain rather than guessed.</p>
+                <p className="wlead">{interior ? "The space is only drawn from documents. Anything we don't have stays plain rather than guessed." : "The house is only drawn from documents. Anything we don't have stays plain rather than guessed."}</p>
                 <ul className="ready">{layers.map(([n, s, ok]) => <li key={n}><span className={`rd ${ok ? "ok" : ""}`}></span><b>{n}</b><small>{s}</small></li>)}</ul>
-                <div className="wnote"><b>Starts as: {mode}.</b> {mode === "Full model" ? "You review the traced model over the drawings before the client sees it." : mode === "Land only" ? "The client sees the plot and boundary; the house appears when drawings arrive." : "The 3D shows an estimated plot until the survey arrives, then sharpens as each document is read."}</div>
+                <div className="wnote"><b>Starts as: {mode}.</b> {mode === "Estimated space" ? "The interior 3D shows the space once the floor plans are read; you check the rooms before the client sees it." : mode === "Full model" ? "You review the traced model over the drawings before the client sees it." : mode === "Land only" ? "The client sees the plot and boundary; the house appears when drawings arrive." : "The 3D shows an estimated plot until the survey arrives, then sharpens as each document is read."}</div>
               </>}
               {w.step === 4 && <>
                 <h3>Review</h3>

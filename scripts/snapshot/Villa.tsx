@@ -24,5 +24,11 @@ export default function Villa({ engine, markup }: Props) {
     });
     return () => { cancelled = true; mounted?.destroy(); };
   }, [engine]);
-  return <div id="v-project"><div ref={host} dangerouslySetInnerHTML={html} /></div>;
+  // the engine wires the documents drawer to a Documents button, which the project page keeps in its top bar
+  return (
+    <div id="v-project">
+      <div className="wrap snap-docs"><button type="button" className="btn sm" id="docsBtn">Documents</button></div>
+      <div ref={host} dangerouslySetInnerHTML={html} />
+    </div>
+  );
 }
