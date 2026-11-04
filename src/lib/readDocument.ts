@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { PDFDocument } from "pdf-lib";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { choosePages } from "@/lib/pagePick";
+import { massing, ROOM_TYPES } from "@/lib/rooms";
 import { onWall, newId, type InteriorSetup, type Opening, type OpeningKind } from "@/lib/openings";
 import { applyFinishes, earlierNote, finishesContext, mergeFinishes, FINISH_DOCS, FINISHES_SYSTEM, FINISHES_SCHEMA, type ApplyResult, type Finish } from "@/lib/finishes";
 
@@ -11,7 +12,6 @@ import { applyFinishes, earlierNote, finishesContext, mergeFinishes, FINISH_DOCS
 
 const DOC_TYPES = ["deed", "survey", "oid", "brief", "concept", "arch", "cad", "struct", "permit", "benayat", "contract", "orders", "inspect", "paid", "snag", "ccapp", "other"] as const;
 const PHASE_OF: Record<string, number> = { deed: 0, survey: 0, oid: 0, brief: 1, concept: 2, arch: 3, cad: 3, struct: 3, permit: 4, benayat: 4, contract: 5, orders: 5, inspect: 6, paid: 6, snag: 7, ccapp: 7 };
-const ROOM_TYPES = ["bedroom", "bath", "wc", "kitchen", "living", "majlis", "dining", "family", "lobby", "entry", "stair", "dress", "maid", "laundry", "store", "garage", "balcony", "terrace", "play", "office", "retail", "cafe", "void", "other"] as const;
 
 export const SYSTEM = `You read documents uploaded to a home or interior design and build project in Bahrain (title deeds, survey certificates, CPR/CR, Benayat building permit applications and permits, architectural and interior drawings, structural drawings, contracts, BOQs, inspection reports, receipts, snag lists, completion papers). Report only what the document shows; leave fields empty when it doesn't state them. Never guess facts.
 - doc_type: deed (title deed), survey (survey/cadastral certificate or site plan), oid (owner ID, CPR or CR), brief, concept (concept or schematic design, mood, 3D views), arch (architectural or interior plans/elevations), cad, struct, permit (building permit), benayat (Benayat application), contract, orders (BOQ, purchase orders), inspect, paid (payments, receipts), snag, ccapp (completion certificate application), other.
@@ -22,7 +22,7 @@ export const SYSTEM = `You read documents uploaded to a home or interior design 
 - plot: only when the document prints the plot's boundary dimensions (a deed map or survey drawing). Give the corner points in metres in drawing order, starting at [0,0], x to the east and y to the south as drawn, from the printed side lengths; and for each side from the first point to the next, whether it faces a road, a neighbour or a shared wall, with its label (road number or parcel number). Empty lists when not printed.
 - levels: finished floor levels in metres when elevations or sections print them (ground first), with storey heights.
 - floors: only from floor plan drawings that show rooms or labelled spaces (not 3D views, ceiling or power plans). One entry per storey drawn (ground floor, mezzanine, first floor...), with its name as drawn, its finished level in metres (0 for ground when not printed) and its floor-to-ceiling height when a section or note prints it (else 0). For each room or labelled space give a rectangle in metres: x0 to x1 left to right, y0 to y1 top to bottom as drawn, measured from the top-left outer corner of the building or unit, with the same origin on every storey so they stack. Take sizes from printed dimensions first, then the scale bar or stated scale, then door widths (about 0.9 m) and furniture to judge scale. Rooms should meet at shared walls without overlapping; an L-shaped room is two rectangles with the same name. An open void or double-height space seen from an upper storey is type void. Empty list when no floor plan is shown.
-  Room checklist, for every floor plan: first read any room schedule, legend or numbered key printed on the sheet (for example a "No. / Space / Function" table) and the labels on the plan. Then list the enclosed rooms first (toilets and WCs, stores, kitchens and pantries, plant or electrical rooms, offices, bedrooms, any room walled all round with a door), checking every one in the schedule and every small walled room with fixtures (WC pan, basin, shower) appears; then the open zones of open-plan areas (seating, display, reception, circulation). Mark enclosed true for a room walled all round, false for a zone in an open space. Small rooms are easy to miss among furniture symbols: look again before answering.
+  Room checklist, for every floor plan: first read any room schedule, legend or numbered key printed on the sheet (for example a "No. / Space / Function" table) and the labels on the plan. Then list the enclosed rooms first (toilets and WCs, stores, kitchens and pantries, plant or electrical rooms, offices, bedrooms, any room walled all round with a door), checking every one in the schedule and every small walled room with fixtures (WC pan, basin, shower) appears; then the open zones of open-plan areas (seating, display, reception, circulation). Mark enclosed true for a room walled all round, false for a zone in an open space. Small rooms are easy to miss among furniture symbols: look again before answering. Site plans often show outdoor spaces too: give them their own type with enclosed false (pool for a swimming or plunge pool, terrace for decks, patios, BBQ and outdoor dining, garden for lawns and planting, parking for open car parking and driveways; garage only for a walled or roofed garage; an open path is terrace).
   Openings: for each storey, also list the doors, windows and shopfront glazing in the outer walls of the building or unit, each as a segment in the same metres frame (x0,y0 to x1,y1 along the wall, its width the opening's width): a door where the plan shows a door leaf or swing in an outer wall, a window where it shows a window, shopfront for a run of full-height glazing onto the street or mall, opening for a gap with no door. Leave out doors between rooms inside the unit.
 - Pages may carry a note from the designer saying what they are. Trust it: a page marked as a floor plan of a storey is that storey (use that storey name); a page marked ceiling or power plan is not a floor plan, so trace no rooms from it.`;
 
@@ -121,7 +121,7 @@ export function buildPlan(floors: FloorRead[]) {
         let id = base, k = 2;
         while (ids.has(id)) id = `${base}${k++}`;
         ids.add(id);
-        return { r: [r2(Math.min(r.x0, r.x1)), r2(Math.max(r.x0, r.x1)), r2(Math.min(r.y0, r.y1)), r2(Math.max(r.y0, r.y1))], id, name: r.name, type: r.type === "other" ? "living" : r.type, group: r.name, enclosed: !!r.enclosed };
+        return { r: [r2(Math.min(r.x0, r.x1)), r2(Math.max(r.x0, r.x1)), r2(Math.min(r.y0, r.y1)), r2(Math.max(r.y0, r.y1))], id, name: r.name, type: r.type === "other" ? (r.enclosed ? "living" : "terrace") : r.type, group: r.name, enclosed: !!r.enclosed };
       }),
     };
   });
@@ -133,7 +133,7 @@ export function buildPlan(floors: FloorRead[]) {
   }));
   return {
     plan, openings,
-    floors: Object.values(plan).map((f) => f.rooms.filter((r) => !["balcony", "terrace"].includes(r.type)).map((r) => ({ r: r.r }))),
+    ...massing(Object.values(plan)),
     levels: { bases: bases.map(r2), heights: heights.map(r2), slab: 0.3 },
     box,
   };
@@ -292,9 +292,9 @@ File name: ${name}. List the room finishes on these pages.`)).finishes ?? [];
     const estimated = !(site.plot && site.plot.length >= 3);
     const plot = estimated ? [[x0 - 1, y0 - 1], [x1 + 1, y0 - 1], [x1 + 1, y1 + 1], [x0 - 1, y1 + 1]].map((p) => p.map(r2)) : site.plot!;
     site = {
-      openings: [], balconies: [], landscape: {}, boundaryH: 0.6, ...site,
+      openings: [], balconies: [], boundaryH: 0.6, ...site,
       plot, edges: estimated ? plot.map(() => ({ kind: "shared" })) : site.edges,
-      floors: built.floors,
+      floors: built.floors, landscape: { ...((site.landscape ?? {}) as object), pool: undefined, paving: undefined, ...built.landscape },
       levels: read.levels.bases.length >= built.floors.length ? { bases: read.levels.bases, heights: read.levels.heights.length ? read.levels.heights : built.levels.heights, slab: 0.3 } : built.levels,
       planFrom: doc.id,
     };

@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import { ROOM_TYPES, type Plan } from "@/lib/rooms";
+import { massing, ROOM_TYPES, type Plan } from "@/lib/rooms";
 import type { Opening } from "@/lib/openings";
 
 // Saves the room list as the studio checked it: the plan, the storeys' massing that follows from it, the outline when
@@ -32,7 +32,9 @@ export async function POST(req: Request, ctx: RouteContext<"/api/projects/[id]/r
   // storeys lowest first, as the 3D stacks them
   const lv = (s: string) => parseFloat(s.replace(/[^\d.+-]/g, "")) || 0;
   const order = Object.entries(plan).sort((a, b) => lv(a[1].level) - lv(b[1].level));
-  site.floors = order.map(([, f]) => f.rooms.filter((r) => !["balcony", "terrace", "void"].includes(r.type)).map((r) => ({ r: r.r })));
+  const m = massing(order.map(([, f]) => f));
+  site.floors = m.floors;
+  site.landscape = { ...((site.landscape ?? {}) as object), pool: undefined, paving: undefined, ...m.landscape };
   if (!plotLayer || plotLayer.status === "estimated") {
     const all = order.flatMap(([, f]) => f.rooms.map((r) => r.r));
     const [x0, x1, y0, y1] = [Math.min(...all.map((r) => r[0])) - 1, Math.max(...all.map((r) => r[1])) + 1, Math.min(...all.map((r) => r[2])) - 1, Math.max(...all.map((r) => r[3])) + 1].map(r2);

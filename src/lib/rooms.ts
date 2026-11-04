@@ -3,7 +3,7 @@
 // zones of an open space.
 import type { Box, Opening } from "@/lib/openings";
 
-export const ROOM_TYPES = ["bedroom", "bath", "wc", "kitchen", "living", "majlis", "dining", "family", "lobby", "entry", "stair", "dress", "maid", "laundry", "store", "garage", "balcony", "terrace", "play", "office", "retail", "cafe", "void", "other"] as const;
+export const ROOM_TYPES = ["bedroom", "bath", "wc", "kitchen", "living", "majlis", "dining", "family", "lobby", "entry", "stair", "dress", "maid", "laundry", "store", "garage", "balcony", "terrace", "pool", "garden", "parking", "play", "office", "retail", "cafe", "void", "other"] as const;
 export type PlanRoom = { r: [number, number, number, number]; id: string; name: string; type: string; group?: string; enclosed?: boolean };
 export type PlanFloor = { name: string; level: string; rooms: PlanRoom[] };
 export type Plan = Record<string, PlanFloor>;
@@ -27,4 +27,25 @@ export function newRoom(floor: PlanFloor, b: Box, name = "New room", type = "wc"
   while (floor.rooms.some((r) => r.id === id)) id = `${base}${n++}`;
   const cx = (b[0] + b[1]) / 2, cy = (b[2] + b[3]) / 2;
   return { id, name, type, group: name, enclosed: true, r: [r2(cx - 1), r2(cx + 1), r2(cy - 0.9), r2(cy + 0.9)] };
+}
+
+// Spaces open to the sky: they stay in the finishes plan (deck tiles, pool tiles) but aren't walled or roofed in 3D.
+// A garage drawn without walls is a car port or open parking.
+export const OUTDOOR_TYPES = ["balcony", "terrace", "pool", "garden", "parking"];
+export const isOutdoor = (r: { type: string; enclosed?: boolean }) => OUTDOOR_TYPES.includes(r.type) || (r.type === "garage" && r.enclosed === false);
+
+// The building's massing and landscape that follow from a plan (storeys lowest first): rooms under a roof become
+// volumes, a ground-floor pool becomes water, and decks, parking and paths become paving. Voids are left out.
+export function massing(storeys: { rooms: { r: number[]; type: string; enclosed?: boolean }[] }[]) {
+  const floors = storeys.map((f) => f.rooms.filter((r) => r.type !== "void" && !isOutdoor(r)).map((r) => ({ r: [...r.r] })));
+  const ground = storeys[0]?.rooms ?? [];
+  const area = (r: number[]) => (r[1] - r[0]) * (r[3] - r[2]);
+  const pools = ground.filter((r) => r.type === "pool").map((r) => r.r).sort((a, b) => area(b) - area(a));
+  const paving = ground.filter((r) => isOutdoor(r) && r.type !== "pool" && r.type !== "garden").map((r) => [...r.r]);
+  // the engine draws one pool as [x, y, width, depth]; any further pool is paved like a deck
+  pools.slice(1).forEach((r) => paving.push([...r]));
+  const landscape: { pool?: number[]; paving?: number[][] } = {};
+  if (pools[0]) landscape.pool = [pools[0][0], pools[0][2], r2(pools[0][1] - pools[0][0]), r2(pools[0][3] - pools[0][2])];
+  if (paving.length) landscape.paving = paving;
+  return { floors, landscape };
 }

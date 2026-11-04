@@ -60,7 +60,7 @@ setStage(1);setEnv('noon');
 layoutFill();winOn('resize',layoutFill);
 
 /* ================= finishes ================= */
-const OUTDOOR=new Set(['terrace','balcony']),CIRC=new Set(['lobby','entry']),WET=new Set(['bath','wc','laundry','kitchen','kitchen2']);
+const OUTDOOR=new Set(['terrace','balcony','pool','garden','parking']),CIRC=new Set(['lobby','entry']),WET=new Set(['bath','wc','laundry','kitchen','kitchen2']);
 const VEIN=['None','Light','Medium','Heavy'];
 const TILES={};CAT.forEach(([id,name,mat,color,origin,finish,thick,size,tw,th,rate,kind,base,vein,veinCol,uses,anti,ps,img,sample,sampleTiles])=>{
   TILES[id]={id,name,mat,color,origin,finish,thick,size:/\d/.test(size)?size+' cm':size,tw,th,area:+(tw*th).toFixed(4),rate,kind,base,vein,veinCol,uses,anti:!!anti,ps,img:img&&D.images?D.images[img]||null:null,sampleImg:sample&&sampleTiles&&D.images?D.images[sample]||null:null,sampleTiles:sampleTiles||null,
@@ -106,7 +106,7 @@ const one=x=>x.toFixed(1),bd3=x=>x.toFixed(3),bd0=x=>'BD '+Math.round(x).toLocal
 /* ---- tile textures (shared by the swatches and the rendered plan) ---- */
 function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
 function shade(hex,a){const n=parseInt(hex.slice(1),16);let r=n>>16,g=n>>8&255,b=n&255;const f=a<0?0:255,p=Math.abs(a);r=Math.round((f-r)*p+r);g=Math.round((f-g)*p+g);b=Math.round((f-b)*p+b);return`rgb(${r},${g},${b})`;}
-const TEX={};const tbc=T=>T.ps==='tbc'||!T.rate,noSize=T=>/to confirm/i.test(String(T.size));
+const TEX={};const tbc=T=>!!T&&(T.ps==='tbc'||!T.rate),noSize=T=>/to confirm/i.test(String(T.size));
 function tileTex(key){
   if(TEX[key])return TEX[key];
   const T=TILES[key];const nx=Math.max(2,Math.ceil(1.2/T.tw)),ny=Math.max(2,Math.ceil(1.2/T.th));
@@ -206,7 +206,7 @@ function buildPlan(){
     const openSet=new Set((fl.open||[]).map(p=>p.slice().sort().join('|')));
     const lines={},gaps={},doors=[];
     const key=(o,c)=>o+':'+c.toFixed(2);
-    zs.forEach(z=>edgesOf(z).forEach(e=>{const k=key(e.o,e.c);(lines[k]=lines[k]||{o:e.o,c:e.c,full:[],low:[]})[OUTDOOR.has(z.type)?'low':'full'].push([e.a,e.b]);}));
+    zs.forEach(z=>edgesOf(z).forEach(e=>{if(OUTDOOR.has(z.type)&&z.type!=='balcony'&&f===Object.keys(PLAN)[0])return;const k=key(e.o,e.c);(lines[k]=lines[k]||{o:e.o,c:e.c,full:[],low:[]})[OUTDOOR.has(z.type)?'low':'full'].push([e.a,e.b]);}));
     // shared edges between room pairs
     const hasDoor=new Set();
     const pairs=[];
@@ -237,7 +237,7 @@ function buildPlan(){
     zs.forEach(z=>{
       const geo=zoneShape(z);
       const fm=new THREE.Mesh(geo,m.screed.clone());fm.rotation.x=-Math.PI/2;fm.position.y=.01;fm.receiveShadow=true;fm.userData.zone=z.id;g.add(fm);floorsPick[f].push(fm);z.floorMesh=fm;
-      const ov=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0xBF6C2D,transparent:true,opacity:0,depthWrite:false}));ov.rotation.x=-Math.PI/2;ov.position.y=.02;g.add(ov);z.ov=ov;
+      const ov=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0xBF6C2D,transparent:true,opacity:0,depthWrite:false}));ov.rotation.x=-Math.PI/2;ov.position.y=.02;g.add(ov);z.ov=ov;if(z.type==='pool'){const wt=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:0x2C8C9C,roughness:.08,metalness:.25,emissive:0x1E7E8C,emissiveIntensity:.15,transparent:true,opacity:.6,depthWrite:false}));wt.rotation.x=-Math.PI/2;wt.position.y=.05;wt.raycast=()=>{};g.add(wt);}
       if(z.wall){z.clad=[];const cx=z.rect[0]+z.rect[2]/2,cy=z.rect[1]+z.rect[3]/2;z.wall.sides.forEach(([x1,y1,x2,y2])=>{
         const len=Math.hypot(x2-x1,y2-y1)-.22,vis=z.wall.vis;let o;const mat=M(0xffffff,.5);
         if(y1===y2){const sg=cy>y1?1:-1;o=new THREE.Mesh(new THREE.BoxGeometry(len,vis,.025),mat);o.position.set(WX((x1+x2)/2),z.wall.y0+vis/2,WZ(y1+sg*.11));}

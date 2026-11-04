@@ -41,6 +41,12 @@ $scene
 # ---------- project.js: hero controls, finishes plan, panel, list, command bar, phases (1106-1141, 1381-2099) ----------
 $p = (Lines 1035 1036) + "`n" + (Lines 1106 1141) + "`n" + (Lines 1381 1385) + "`n" + (Lines 1448 1448) + "`n" + (Lines 1482 2034) + "`n" + (Lines 2067 2099)
 $p = Swap $p 'const CURRENT = 3;' 'const CURRENT = D.site.stageNow;'
+# spaces open to the sky, as src/lib/rooms.ts lists them: low edges, no ceiling, outdoor tiles
+$p = Swap $p "const OUTDOOR=new Set(['terrace','balcony'])" "const OUTDOOR=new Set(['terrace','balcony','pool','garden','parking'])"
+# a pool reads as water over its floor; the chosen pool tile shows through, and clicks pass to the floor beneath
+$p = Swap $p "ov.position.y=.02;g.add(ov);z.ov=ov;" "ov.position.y=.02;g.add(ov);z.ov=ov;if(z.type==='pool'){const wt=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:0x2C8C9C,roughness:.08,metalness:.25,emissive:0x1E7E8C,emissiveIntensity:.15,transparent:true,opacity:.6,depthWrite:false}));wt.rotation.x=-Math.PI/2;wt.position.y=.05;wt.raycast=()=>{};g.add(wt);}"
+# a pool, deck, garden or parking on the ground storey sits in the open: no parapet round it (upper terraces keep theirs)
+$p = Swap $p "zs.forEach(z=>edgesOf(z).forEach(e=>{const k=key(e.o,e.c);" "zs.forEach(z=>edgesOf(z).forEach(e=>{if(OUTDOOR.has(z.type)&&z.type!=='balcony'&&f===Object.keys(PLAN)[0])return;const k=key(e.o,e.c);"
 $p = Swap $p "kick.textContent='Today, week 14 of 52'" 'kick.textContent=D.weekLine'
 $p = Swap $p 'const ENVS=[''dawn'',''noon'',''dusk'',''night''];' ''
 $p = Swap $p 'if(window.THREE){window.__scene=buildScene(' 'if(THREE){__sc.v=buildScene('
@@ -82,7 +88,7 @@ $p = Swap $p 'const PROJ=SITES[0];' 'const PROJ=D.site;'
 $p = Swap $p 'const open=d.facts||d.sheets||d.action;' 'const open=d.facts||d.sheets||d.action||d.url;'
 $p = Swap $p "const b=e.target.closest('[data-doc]');if(!b)return;const d=DOCS[+b.dataset.doc];" "const b=e.target.closest('[data-doc]');if(!b)return;const d=DOCS[+b.dataset.doc];if(d.url){window.open(d.url,'_blank','noopener');return;}"
 # unpriced products read Price TBC, and tile counts wait for a size
-$p = Swap $p 'const TEX={};' 'const TEX={};const tbc=T=>T.ps===''tbc''||!T.rate,noSize=T=>/to confirm/i.test(String(T.size));'
+$p = Swap $p 'const TEX={};' 'const TEX={};const tbc=T=>!!T&&(T.ps===''tbc''||!T.rate),noSize=T=>/to confirm/i.test(String(T.size));'
 $p = Swap $p 'det.innerHTML=cur?`<div class="detail"><div class="lead"><span>${c.T.name}</span><b>${bd0(c.tot)}</b></div>' 'det.innerHTML=cur?`<div class="detail"><div class="lead"><span>${c.T.name}</span><b>${tbc(c.T)?''Price TBC'':bd0(c.tot)}</b></div>'
 $p = Swap $p '<div><span>About per ${U===''panels''?''panel'':U===''m²''?''m²'':''tile''}</span><b>BD ${bd3(c.pt)}</b></div></div>' '<div><span>About per ${U===''panels''?''panel'':U===''m²''?''m²'':''tile''}</span><b>${tbc(c.T)?''To confirm'':''BD ''+bd3(c.pt)}</b></div></div>'
 $p = Swap $p '<div class="v">${bd0(i.c.tot)}</div></div>`' '<div class="v">${tbc(i.c.T)?''Price TBC'':bd0(i.c.tot)}</div></div>`'
