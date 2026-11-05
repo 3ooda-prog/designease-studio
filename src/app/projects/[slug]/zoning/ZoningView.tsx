@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { ZoningBlock } from "@/app/api/projects/[id]/zoning/route";
+import { boxInside, insetPolygon, type Pt } from "@/lib/zoning";
 import { CASE_BY_CASE_NOTE, checkAgainst, COMMON_NOTES, countryOf, GROUP_LABEL, groupFor, ruleFor, zoneCode, zoneLabel, type ZoneGroup, type ZoneRule } from "@/lib/zoning";
 import "./zoning.css";
 
@@ -89,6 +90,9 @@ export default function ZoningView({ projectId, slug, name, interior, buildingTy
   const C = countryOf(country);
   const rule = interior ? null : ruleFor(zone, country);
   const inset = useMemo(() => insets(rule, road, showSetb), [rule, road, showSetb]);
+  // the plot's own outline (a rectangle for a unit or an untraced plot), and the line its setbacks leave
+  const outline = useMemo<Pt[]>(() => frame.poly ? frame.poly.map((p) => [p[0] - frame.x, p[1] - frame.y] as Pt) : [[0, 0], [PW, 0], [PW, PD], [0, PD]], [frame, PW, PD]);
+  const setbLine = useMemo<Pt[] | null>(() => rule && showSetb && !rule.caseByCase ? insetPolygon(outline, road, rule.setbacks) : null, [outline, rule, road, showSetb]);
   const tray = interior ? UNIT_TRAY : PLOT_TRAY(group);
   const selB = blocks.find((b) => b.id === sel) ?? null;
 
@@ -149,17 +153,17 @@ export default function ZoningView({ projectId, slug, name, interior, buildingTy
   const solidKinds = interior ? ["building", "counter"] : ["building", "water"];
   const checks = useMemo(() => {
     const msgs: string[] = [], bad = new Set<string>();
-    for (const b of blocks) if (b.x < -0.01 || b.y < -0.01 || b.x + b.w > PW + 0.01 || b.y + b.d > PD + 0.01) { bad.add(b.id); msgs.push(`${b.name} runs past the ${interior ? "walls" : "boundary"}.`); }
+    for (const b of blocks) if (!boxInside(outline, b.x, b.y, b.w, b.d)) { bad.add(b.id); msgs.push(`${b.name} runs past the ${interior ? "walls" : "boundary"}.`); }
     const solid = blocks.filter((b) => solidKinds.includes(b.kind));
     for (let i = 0; i < solid.length; i++) for (let j = i + 1; j < solid.length; j++) {
       const a = solid[i], c = solid[j], ox = Math.min(a.x + a.w, c.x + c.w) - Math.max(a.x, c.x), oy = Math.min(a.y + a.d, c.y + c.d) - Math.max(a.y, c.y);
       if (ox > 0.05 && oy > 0.05) { bad.add(a.id); bad.add(c.id); msgs.push(`${a.name} overlaps ${c.name}.`); }
     }
     if (rule && showSetb) for (const b of blocks.filter((q) => q.kind === "building"))
-      if (b.x < inset.left - 0.01 || b.y < inset.top - 0.01 || b.x + b.w > PW - inset.right + 0.01 || b.y + b.d > PD - inset.bottom + 0.01) { bad.add(b.id); msgs.push(`${b.name} is inside the ${rule.code} setback.`); }
+      if (setbLine && !boxInside(setbLine, b.x, b.y, b.w, b.d)) { bad.add(b.id); msgs.push(`${b.name} is inside the ${rule.code} setback.`); }
     const res = checkAgainst(rule, frame.area, blocks.filter((b) => b.kind === "building").map((b) => ({ ...b, floors: b.floors || 1 })));
     return { msgs: [...msgs, ...res.issues], bad, ...res };
-  }, [blocks, rule, showSetb, inset, PW, PD, frame.area, interior]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [blocks, rule, showSetb, outline, setbLine, frame.area, interior]); // eslint-disable-line react-hooks/exhaustive-deps
   const sum = (k: string) => blocks.filter((b) => b.kind === k).reduce((s, b) => s + b.w * b.d, 0);
 
   async function makePlan() {
@@ -230,7 +234,7 @@ export default function ZoningView({ projectId, slug, name, interior, buildingTy
               {frame.poly
                 ? <polygon className="zn-plot" points={frame.poly.map((p) => `${p[0] - frame.x},${p[1] - frame.y}`).join(" ")} />
                 : <rect className="zn-plot" x={0} y={0} width={PW} height={PD} />}
-              {rule && showSetb && <rect className="zn-setb" x={inset.left} y={inset.top} width={Math.max(0, PW - inset.left - inset.right)} height={Math.max(0, PD - inset.top - inset.bottom)} />}
+              {setbLine && <polygon className="zn-setb" points={setbLine.map((p) => p.join(",")).join(" ")} />}
               {/* the road or shopfront side */}
               {(() => { const o = 0.5 * u, L = { top: [0, -o, PW, -o], bottom: [0, PD + o, PW, PD + o], left: [-o, 0, -o, PD], right: [PW + o, 0, PW + o, PD] }[road];
                 const mid = [(L[0] + L[2]) / 2, (L[1] + L[3]) / 2];
@@ -253,7 +257,7 @@ export default function ZoningView({ projectId, slug, name, interior, buildingTy
             </svg>
             {checks.msgs.length > 0 && <ul className="zn-warn">{checks.msgs.map((m, i) => <li key={i}>{m}</li>)}</ul>}
           </section>
-          <Massing3D frame={frame} blocks={blocks} inset={rule && showSetb ? inset : null} interior={interior} road={road} />
+          <Massing3D frame={frame} outline={outline} blocks={blocks} setb={setbLine} interior={interior} road={road} />
         </div>
 
         <aside className="zn-side">
@@ -356,9 +360,9 @@ export default function ZoningView({ projectId, slug, name, interior, buildingTy
 }
 
 // the blocks as volumes on the plot: buildings to their full height, water, lawn and paving as thin slabs
-function Massing3D({ frame, blocks, inset, interior, road }: { frame: Frame; blocks: ZoningBlock[]; inset: Record<Side, number> | null; interior: boolean; road: Side }) {
+function Massing3D({ frame, outline, blocks, setb, interior, road }: { frame: Frame; outline: Pt[]; blocks: ZoningBlock[]; setb: Pt[] | null; interior: boolean; road: Side }) {
   const host = useRef<HTMLDivElement>(null);
-  const api = useRef<{ draw(b: ZoningBlock[], i: Record<Side, number> | null): void; view(v: "corner" | "road" | "top"): void } | null>(null);
+  const api = useRef<{ draw(b: ZoningBlock[], line: Pt[] | null): void; view(v: "corner" | "road" | "top"): void } | null>(null);
   const [gl, setGl] = useState(true);
   const { w: PW, d: PD } = frame;
 
@@ -374,8 +378,9 @@ function Massing3D({ frame, blocks, inset, interior, road }: { frame: Frame; blo
     const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(span * 0.6, span, span * 0.4); sun.castShadow = true;
     Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span }); sun.shadow.mapSize.set(2048, 2048); scene.add(sun);
     const P = (x: number, y: number) => new THREE.Vector3(x - PW / 2, 0, y - PD / 2);
-    const ground = new THREE.Mesh(new THREE.BoxGeometry(PW, 0.1, PD), new THREE.MeshStandardMaterial({ color: interior ? 0xe8e2d8 : 0xd9d1bf, roughness: 1 }));
-    ground.position.y = -0.05; ground.receiveShadow = true; scene.add(ground);
+    const shape = new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x - PW / 2, y - PD / 2)));
+    const ground = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.1, bevelEnabled: false }), new THREE.MeshStandardMaterial({ color: interior ? 0xe8e2d8 : 0xd9d1bf, roughness: 1 }));
+    ground.rotation.x = Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
     if (interior) {
       // the unit's walls, low so the layout stays in view
       const wm = new THREE.MeshStandardMaterial({ color: 0xf1ece4 });
@@ -392,10 +397,10 @@ function Massing3D({ frame, blocks, inset, interior, road }: { frame: Frame; blo
     };
     api.current = {
       view(v) { views[v](); ctl.target.set(0, 0, 0); ctl.update(); },
-      draw(bs, ins) {
+      draw(bs, line) {
         dyn.children.slice().forEach((c) => { dyn.remove(c); (c as THREE.Mesh).geometry?.dispose(); });
-        if (ins) {
-          const pts = [P(ins.left, ins.top), P(PW - ins.right, ins.top), P(PW - ins.right, PD - ins.bottom), P(ins.left, PD - ins.bottom), P(ins.left, ins.top)].map((p) => p.setY(0.03));
+        if (line) {
+          const pts = [...line, line[0]].map(([x, y]) => P(x, y).setY(0.03));
           dyn.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: 0xa86b3c, dashSize: 0.4, gapSize: 0.25 })).computeLineDistances());
         }
         for (const b of bs) {
@@ -422,8 +427,8 @@ function Massing3D({ frame, blocks, inset, interior, road }: { frame: Frame; blo
     };
     views.corner(); ctl.update();
     return () => { cancelAnimationFrame(raf); ro.disconnect(); ctl.dispose(); R.dispose(); R.domElement.remove(); api.current = null; };
-  }, [PW, PD, interior, road]);
-  useEffect(() => { api.current?.draw(blocks, inset); }, [blocks, inset, road]);
+  }, [PW, PD, interior, road, outline]);
+  useEffect(() => { api.current?.draw(blocks, setb); }, [blocks, setb, road, outline]);
 
   return (
     <section className="zn-card">

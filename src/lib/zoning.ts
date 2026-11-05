@@ -117,3 +117,67 @@ export function groupFor(rule: ZoneRule | null, buildingType?: string | null): Z
   if (/commercial|retail|shop|showroom|office|apartment|mixed|hotel|tower/i.test(buildingType ?? "")) return "commercial";
   return "residential";
 }
+
+// ---- setbacks on the plot's real outline ----
+// An outline is a list of [x, y] corners in metres, y down the sheet. Each edge moves inward by its own setback: the
+// front on the road side, the rear opposite, the sides between, so a slanted or many-sided plot keeps its shape.
+export type Pt = [number, number];
+export type RoadSide = "top" | "bottom" | "left" | "right";
+const ROAD_DIR: Record<RoadSide, Pt> = { top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0] };
+
+const signedArea = (p: Pt[]) => p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) / 2;
+
+// which setback an edge takes, from which way it faces
+export function edgeKind(a: Pt, b: Pt, poly: Pt[], road: RoadSide): "front" | "side" | "rear" {
+  const cw = signedArea(poly) > 0; // y down: positive area runs clockwise on screen
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1;
+  const n: Pt = cw ? [dy / L, -dx / L] : [-dy / L, dx / L]; // outward normal
+  const r = ROAD_DIR[road], dot = n[0] * r[0] + n[1] * r[1];
+  return dot > 0.7 ? "front" : dot < -0.7 ? "rear" : "side";
+}
+
+export function insetPolygon(poly: Pt[], road: RoadSide, s: { front: number; side: number; rear: number }): Pt[] {
+  const n = poly.length;
+  if (n < 3) return poly;
+  const cw = signedArea(poly) > 0;
+  // each edge as a line moved inward by its distance
+  const lines = poly.map((a, i) => {
+    const b = poly[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1;
+    const inward: Pt = cw ? [-dy / L, dx / L] : [dy / L, -dx / L];
+    const d = s[edgeKind(a, b, poly, road)];
+    return { p: [a[0] + inward[0] * d, a[1] + inward[1] * d] as Pt, v: [dx, dy] as Pt };
+  });
+  // corners where neighbouring moved edges meet; nearly straight joins keep the moved corner. A short edge can turn
+  // inside out once moved in (its two corners cross over): it is dropped and its neighbours meet instead.
+  type Line = { p: Pt; v: Pt };
+  const meet = (A: Line, B: Line): Pt => {
+    const cross = A.v[0] * B.v[1] - A.v[1] * B.v[0];
+    if (Math.abs(cross) < 1e-6 * Math.hypot(...A.v) * Math.hypot(...B.v)) return B.p;
+    const t = ((B.p[0] - A.p[0]) * B.v[1] - (B.p[1] - A.p[1]) * B.v[0]) / cross;
+    return [A.p[0] + A.v[0] * t, A.p[1] + A.v[1] * t];
+  };
+  let ls: Line[] = lines;
+  for (let pass = 0; pass < n && ls.length > 3; pass++) {
+    const pts = ls.map((_, i) => meet(ls[(i - 1 + ls.length) % ls.length], ls[i]));
+    const flipped = ls.findIndex((l, i) => { const q = pts[(i + 1) % ls.length], p = pts[i]; return (q[0] - p[0]) * l.v[0] + (q[1] - p[1]) * l.v[1] <= 0; });
+    if (flipped < 0) return pts;
+    ls = ls.filter((_, i) => i !== flipped);
+  }
+  return ls.map((_, i) => meet(ls[(i - 1 + ls.length) % ls.length], ls[i]));
+}
+
+export function pointIn(poly: Pt[], x: number, y: number) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+// a block sits inside an outline when its corners and edge midpoints do (a hair in from its edges, so a block built
+// right on the line still counts)
+export function boxInside(poly: Pt[], x: number, y: number, w: number, d: number) {
+  const e = 0.02, x0 = x + e, x1 = x + w - e, y0 = y + e, y1 = y + d - e, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  return ([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [mx, y0], [x1, my], [mx, y1], [x0, my]] as Pt[]).every(([px, py]) => pointIn(poly, px, py));
+}
