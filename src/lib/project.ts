@@ -45,6 +45,14 @@ export async function loadSheets(slug: string) {
 
 // Until a survey or drawings arrive the 3D shows an estimated plot instead of an empty canvas: square from the
 // registered plot area when known, else a typical 20 x 25 m villa plot. The page labels it as estimated.
+// An interior project before its floor plan is read: one open space of the stated floor area (40 m² when none is
+// given), a little wider than deep as most shop and flat units are, so the space and its editors work from day one.
+function estimatedSpace(area: number | null, unit: string | null) {
+  const a = Number(area) > 4 ? Number(area) : 40;
+  const w = Math.round(Math.sqrt(a * 1.5) * 10) / 10, d = Math.round((a / w) * 10) / 10;
+  return { area: a, plan: { G: { name: "Ground floor", level: "+0.00", rooms: [{ r: [0, w, 0, d] as [number, number, number, number], id: "space", name: unit ? `Shop ${unit}` : "The space", type: "retail", group: unit ?? "The space", enclosed: false }] } } };
+}
+
 function estimatedSite(area: number | null) {
   const a = area && area > 50 ? area : 500, w = a === 500 && !area ? 20 : Math.sqrt(a), d = a / w;
   const r = (n: number) => Math.round(n * 10) / 10;
@@ -57,7 +65,7 @@ export async function loadProject(slug: string) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   const { data: project } = await supabase.from("projects")
-    .select("id, slug, code, name, place, parcel, land_class, plot_area, phase, stage_now, is_sample, model_mode, site, plan, note_3d, waste, built_pct, audits_done, audits_quota, start_date, duration_weeks, scope, maps_url, location, context, clients(name)")
+    .select("id, slug, code, name, place, parcel, land_class, plot_area, phase, stage_now, is_sample, model_mode, site, plan, note_3d, waste, built_pct, audits_done, audits_quota, start_date, duration_weeks, scope, unit, maps_url, location, context, clients(name)")
     .eq("slug", slug).maybeSingle();
   if (!project) return null;
 
@@ -147,6 +155,7 @@ export async function buildProjectData({ user, project, cfg, docs, products, sel
     hasPlan: rooms.length > 0,
     hasSite: Array.isArray((project.site as { plot?: unknown[] })?.plot) && ((project.site as { plot: unknown[] }).plot.length > 2),
     estimatedSite: estimatedSite(project.plot_area),
+    estimatedSpace: project.scope === "interior" && rooms.length === 0 ? estimatedSpace(project.plot_area, project.unit) : null,
     // documents with a file that can be read again (to re-pick pages, or after a better reading arrives)
     readableDocs: (docs ?? []).filter((d: any) => d.storage_path && /.(pdf|png|jpe?g|webp)$/i.test(d.storage_path)).map((d: any) => ({ id: d.id as string, title: (d.title as string) || "Document" })),
     unreadDocs: (docs ?? []).filter((d: any) => d.storage_path && (!d.read_at || /too large|limit|skipped|error|stopped|failed|^\d{3} /i.test(d.read_error ?? ""))).map((d: any) => d.id as string),

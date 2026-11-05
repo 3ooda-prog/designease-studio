@@ -15,3 +15,7 @@ dialog.pp::backdrop { background: rgba(20, 19, 17, .55); }
 .pp-wait { display: block; width: 100%; height: 100%; background: var(--sunk); }
 .pp-grid select { font: inherit; font-size: 12.5px; padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); color: var(--ink); }
 .pp-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 24px; border-top: 1px solid var(--line); }
+.pp-turn { display: flex; gap: 4px; }
+.pp-turn button { flex: 1; font: inherit; font-size: 14px; line-height: 1; padding: 4px 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); color: var(--ink-2); cursor: pointer; }
+.pp-turn button[aria-pressed="true"] { border-color: var(--leather); color: var(--ink); }
+.pp-thumb img { transition: transform .2s; }

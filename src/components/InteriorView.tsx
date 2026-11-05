@@ -15,14 +15,15 @@ import "./interior.css";
 type Room = { r: [number, number, number, number]; id: string; name: string; type: string; enclosed?: boolean };
 type Floor = { name: string; level: string; rooms: Room[] };
 type Levels = { bases: number[]; heights: number[]; slab?: number };
-type Props = { name: string; plan: Record<string, Floor>; levels?: Levels; choices?: Record<string, string>; cat?: unknown[][]; projectId?: string; setup?: InteriorSetup | null; editable?: boolean };
+type Around = { name: string; kind: string; side: Side };
+type Props = { name: string; plan: Record<string, Floor>; levels?: Levels; choices?: Record<string, string>; cat?: unknown[][]; projectId?: string; setup?: InteriorSetup | null; editable?: boolean; estimate?: string; surroundings?: Around[] };
 type Tool = OpeningKind | "remove";
 
 const ENCLOSED = new Set(["bath", "wc", "store", "laundry", "maid", "office", "bedroom", "dress"]);
 const TINT: Record<string, number> = { cafe: 0xd9c9b0, retail: 0xdcd2c2, living: 0xd9cdb9, dining: 0xd9cdb9, lobby: 0xd3cabd, entry: 0xd3cabd, stair: 0xc4b9ab, bath: 0xdedcd6, wc: 0xdedcd6, store: 0xcbc2b5, office: 0xd6cfc4, kitchen: 0xd8d4cc };
 const lv = (s: string) => parseFloat(s.replace(/[^\d.+-]/g, "")) || 0;
 
-export default function InteriorView({ name, plan: givenPlan, levels, choices = {}, cat = [], projectId, setup = null, editable = false }: Props) {
+export default function InteriorView({ name, plan: givenPlan, levels, choices = {}, cat = [], projectId, setup = null, editable = false, estimate, surroundings = [] }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [plan, setPlan] = useState<Record<string, Floor>>(givenPlan);
   const floors = useMemo(() => Object.entries(plan).filter(([, f]) => f.rooms?.length).sort((a, b) => lv(a[1].level) - lv(b[1].level)), [plan]);
@@ -196,6 +197,15 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
     // storeys
     const groups: Record<string, THREE.Group> = {};
     const roomPick: THREE.Object3D[] = [], roomMesh: Record<string, THREE.Mesh> = {};
+    // what lies beyond each wall (neighbouring units, parking, the passage), written on the ground just outside it
+    const outside: { el: HTMLSpanElement; p: THREE.Vector3 }[] = [];
+    (Object.keys(sides) as Side[]).forEach((k) => {
+      const here = surroundings.filter((a) => a.side === k);
+      if (!here.length) return;
+      const el = document.createElement("span"); el.className = "int-lab around"; el.textContent = here.map((a) => a.name).join(" · "); host.appendChild(el);
+      const off = 1.4, at = k === "top" ? P(cx, Y0 - off) : k === "bottom" ? P(cx, Y1 + off) : k === "left" ? P(X0 - off, cy) : P(X1 + off, cy);
+      outside.push({ el, p: at.setY(0.05) });
+    });
     const labels: { el: HTMLSpanElement; p: THREE.Vector3; f: string; covered: boolean }[] = [];
     floors.forEach(([fk, f], i) => {
       const g = new THREE.Group(); groups[fk] = g; scene.add(g);
@@ -286,6 +296,12 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
       for (const w of walls) { const facing = !edit && w.n.dot(dir) > 0.25; const s = facing ? 0.12 : 1; w.g.scale.y += (s - w.g.scale.y) * 0.18; }
       R.render(scene, cam);
       const W = host.clientWidth, H = host.clientHeight;
+      for (const o of outside) {
+        v.copy(o.p).project(cam);
+        const on = v.z < 1 && Math.abs(v.x) < 1 && Math.abs(v.y) < 1;
+        o.el.style.display = on ? "" : "none";
+        if (on) o.el.style.transform = `translate(${((v.x + 1) / 2) * W}px, ${((1 - v.y) / 2) * H}px) translate(-50%, -50%)`;
+      }
       for (const l of labels) {
         v.copy(l.p).project(cam);
         const shownIdx = visible === "all" ? floors.length - 1 : floors.findIndex(([fk]) => fk === visible);
@@ -332,7 +348,7 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
         <div>
           <div className="kicker">The space</div>
           <h2>{name}</h2>
-          <p>{source === "estimated" ? "Traced from the floor plans. The shopfront is an estimate at the entrance: set the real doors, windows and glazing with the button below." : source === "traced" ? "Traced from the floor plans, doors and glazing included. The walls nearest you drop away so you can see in." : "Traced from the floor plans, with doors and glazing as set by the studio. The walls nearest you drop away so you can see in."}</p>
+          <p>{estimate && source !== "hand" ? estimate : source === "estimated" ? "Traced from the floor plans. The shopfront is an estimate at the entrance: set the real doors, windows and glazing with the button below." : source === "traced" ? "Traced from the floor plans, doors and glazing included. The walls nearest you drop away so you can see in." : "Traced from the floor plans, with doors and glazing as set by the studio. The walls nearest you drop away so you can see in."}</p>
         </div>
         {editing && (
           <div className="ied">

@@ -4,12 +4,12 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { MAX_UPLOAD_MB } from "@/lib/uploads";
-import { partsFromTags, planPdf, shrinkImage, type PageTags, type PdfPlan } from "@/lib/docPages";
+import { partsFromTags, planPdf, shrinkImage, type PageTags, type PageTurns, type PdfPlan } from "@/lib/docPages";
 import PagePicker from "@/components/PagePicker";
 
 type Item = { name: string; state: "uploading" | "reading" | "done" | "error"; note: string };
 // asks the designer which pages of a long PDF to read and what each is; null lets Claude choose
-export type ChoosePages = (name: string, plan: PdfPlan) => Promise<PageTags | null>;
+export type ChoosePages = (name: string, plan: PdfPlan) => Promise<{ tags: PageTags; turns: PageTurns } | null>;
 
 // Drop any project document; it's stored privately, then Claude reads it, files it under its phase and fills
 // the project's empty details (parcel, zone, plot area and outline) from it.
@@ -26,7 +26,8 @@ export async function uploadAndRead(projectId: string, phase: number, file: File
 
 // The browser picks the pages worth reading and sends them as small pictures, a part at a time, so no request is
 // over the AI gateway's size limit. Files it can't picture (CAD) go to the server as they are.
-async function preparePages(documentId: string, file?: File, choose?: ChoosePages, onState?: (s: Item["state"], note: string) => void) {
+// always: reading a document again opens the page chooser even for a short one, so a sheet can be turned the right way up
+async function preparePages(documentId: string, file?: File, choose?: ChoosePages, onState?: (s: Item["state"], note: string) => void, always = false) {
   if (!file) {
     const supabase = createClient();
     const { data: row } = await supabase.from("documents").select("storage_path").eq("id", documentId).maybeSingle();
@@ -39,11 +40,12 @@ async function preparePages(documentId: string, file?: File, choose?: ChoosePage
   try {
     if (ext === "pdf") {
       const plan = await planPdf(file);
-      if (!choose || plan.total <= 4) return { total: plan.total, parts: plan.parts, pictures: (pages: number[]) => plan.pictures(pages) };
+      if (!choose || (plan.total <= 4 && !always)) return { total: plan.total, parts: plan.parts, pictures: (pages: number[]) => plan.pictures(pages) };
       onState?.("reading", "Choose the pages to read…");
-      const tags = await choose(file.name, plan);
+      const picked = await choose(file.name, plan);
+      const tags = picked?.tags;
       if (!tags) return { total: plan.total, parts: plan.parts, pictures: (pages: number[]) => plan.pictures(pages) };
-      return { total: plan.total, parts: partsFromTags(tags), pictures: (pages: number[]) => plan.pictures(pages, tags) };
+      return { total: plan.total, parts: partsFromTags(tags), pictures: (pages: number[]) => plan.pictures(pages, tags, picked?.turns) };
     }
     if (["png", "jpg", "jpeg", "webp", "heic"].includes(ext)) {
       const pic = await shrinkImage(file);
@@ -53,10 +55,10 @@ async function preparePages(documentId: string, file?: File, choose?: ChoosePage
   return null;
 }
 
-export async function readUploaded(documentId: string, onState: (s: Item["state"], note: string) => void, file?: File, choose?: ChoosePages) {
+export async function readUploaded(documentId: string, onState: (s: Item["state"], note: string) => void, file?: File, choose?: ChoosePages, always = false) {
   // large documents come back in parts; read each in turn, merging as they arrive
   onState("reading", "Choosing the pages to read…");
-  const prep = await preparePages(documentId, file, choose, onState);
+  const prep = await preparePages(documentId, file, choose, onState, always);
   const filled = new Set<string>();
   let title = "";
   for (let part = 0; part < 20; part++) {
@@ -81,7 +83,7 @@ export default function DocumentsDrop({ projectId, phase, unread = [], readable 
   const [items, setItems] = useState<Item[]>([]);
   const [over, setOver] = useState(false);
   const [picker, setPicker] = useState<{ name: string; plan: PdfPlan } | null>(null);
-  const answer = useRef<((t: PageTags | null) => void) | null>(null);
+  const answer = useRef<((t: { tags: PageTags; turns: PageTurns } | null) => void) | null>(null);
   const choose: ChoosePages = (name, plan) => new Promise((done) => { answer.current = done; setPicker({ name, plan }); });
 
   async function add(list: FileList | null) {
@@ -103,7 +105,7 @@ export default function DocumentsDrop({ projectId, phase, unread = [], readable 
     if (!doc) return;
     const i = items.length;
     setItems((it) => [...it, { name: doc.title, state: "reading", note: "Waiting…" }]);
-    await readUploaded(doc.id, (state, note) => setItems((it) => it.map((x, k) => (k === i ? { ...x, state, note } : x))), undefined, choose);
+    await readUploaded(doc.id, (state, note) => setItems((it) => it.map((x, k) => (k === i ? { ...x, state, note } : x))), undefined, choose, true);
     router.refresh();
   }
 
@@ -139,7 +141,7 @@ export default function DocumentsDrop({ projectId, phase, unread = [], readable 
           <button type="button" className="btn sm ghostb" disabled={!again} onClick={readAgain}>Read again</button>
         </div>
       )}
-      {picker && <PagePicker key={picker.name} name={picker.name} plan={picker.plan} onDone={(t) => { setPicker(null); answer.current?.(t); answer.current = null; }} />}
+      {picker && <PagePicker key={picker.name} name={picker.name} plan={picker.plan} onDone={(t, turns) => { setPicker(null); answer.current?.(t ? { tags: t, turns: turns ?? {} } : null); answer.current = null; }} />}
       {items.length > 0 && (
         <ul style={{ listStyle: "none", margin: "12px 0 0", padding: 0, display: "flex", flexDirection: "column", gap: 6, fontSize: 13.5 }}>
           {items.map((it, i) => (

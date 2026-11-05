@@ -22,7 +22,7 @@ const RULES: [string, RegExp][] = [["deed", /deed|title/i], ["survey", /survey|c
 // URL name for a project: readable, with a short random tail so two "Riffa villa" projects never collide
 const makeSlug = (name: string) =>
   `${name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project"}-${Math.random().toString(36).slice(2, 6)}`;
-const blank = { step: 0, client: "", contact: "", name: "", type: "Villa", scope: "build", maps: "", area: "", block: "", plotArea: "", phase: 0 };
+const blank = { step: 0, client: "", contact: "", name: "", type: "Villa", scope: "build", maps: "", unit: "", area: "", block: "", plotArea: "", phase: 0 };
 
 // The prototype's "New project" dialog, saving to Supabase. Opens from any button marked data-new.
 export default function NewProjectWizard({ phases, needs, studioId }: { phases: Phase[]; needs: Need[]; studioId: string | null }) {
@@ -95,7 +95,7 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
       const slug = makeSlug(w.name);
       const place = [w.area, w.block && `block ${w.block}`].filter(Boolean).join(", ") || null;
       const { data: p, error: pe } = await supabase.from("projects").insert({
-        studio_id: studioId, slug, name: w.name, client_id, building_type: w.type, scope: w.scope, maps_url: w.maps.trim() || null, area: w.area || null, block: w.block || null, place,
+        studio_id: studioId, slug, name: w.name, client_id, building_type: w.type, scope: w.scope, maps_url: w.maps.trim() || null, unit: w.unit.trim() || null, area: w.area || null, block: w.block || null, place,
         land_class: "From the Benayat file", plot_area: Number(w.plotArea) > 0 ? Number(w.plotArea) : null, phase: w.phase, stage_now: 0, model_mode: mode, model_published: false,
       }).select("id").single();
       if (pe) throw pe;
@@ -182,7 +182,8 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
                   <label className="fld full"><span>Google Maps link</span><input value={w.maps} onChange={set("maps")} inputMode="url" placeholder="Paste the site's location, for the area view and site analysis" /></label>
                   <label className="fld"><span>Area</span><input value={w.area} onChange={set("area")} placeholder="e.g. Riffa" /></label>
                   <label className="fld"><span>Block</span><input value={w.block} onChange={set("block")} inputMode="numeric" placeholder="e.g. 909" /></label>
-                  <label className="fld"><span>Plot area (m²)</span><input value={w.plotArea} onChange={set("plotArea")} inputMode="decimal" placeholder="From the title deed, if known" /></label>
+                  {interior && <label className="fld"><span>Unit or shop number</span><input value={w.unit} onChange={set("unit")} placeholder="e.g. BF-02, if it sits in a larger building" /></label>}
+                  <label className="fld"><span>{interior ? "Floor area (m²)" : "Plot area (m²)"}</span><input value={w.plotArea} onChange={set("plotArea")} inputMode="decimal" placeholder={interior ? "From the lease or drawing, e.g. 30" : "From the title deed, if known"} /></label>
                 </div>
               </>}
               {w.step === 1 && <>

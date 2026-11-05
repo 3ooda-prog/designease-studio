@@ -9,6 +9,22 @@ const LONG_SIDE = 1600, QUALITY = 0.8, THUMB = 220;
 export type PagePic = { page: number; data: string; media: "image/jpeg"; tag?: string; text?: string };
 // what the designer says a page is; floor plans carry their storey ("plan:Mezzanine")
 export type PageTags = Record<number, string>;
+// a page printed sideways, upside down or mirrored, as the designer turned it to read the right way up
+export type PageTurns = Record<number, { rot: number; mirror: boolean }>;
+
+// draws the page onto a new canvas turned and mirrored as asked
+function turned(src: HTMLCanvasElement, t?: { rot: number; mirror: boolean }) {
+  if (!t || (!t.rot && !t.mirror)) return src;
+  const side = t.rot % 180 !== 0;
+  const c = document.createElement("canvas");
+  c.width = side ? src.height : src.width; c.height = side ? src.width : src.height;
+  const x = c.getContext("2d")!;
+  x.translate(c.width / 2, c.height / 2);
+  x.rotate((t.rot * Math.PI) / 180);
+  if (t.mirror) x.scale(-1, 1);
+  x.drawImage(src, -src.width / 2, -src.height / 2);
+  return c;
+}
 
 const toJpeg = (canvas: HTMLCanvasElement, q = QUALITY) => canvas.toDataURL("image/jpeg", q).split(",")[1];
 
@@ -31,10 +47,10 @@ export async function planPdf(file: File) {
     await page.render({ canvas, canvasContext: ctx, viewport: vp }).promise;
     return canvas;
   }
-  async function pictures(pages: number[], tags: PageTags = {}): Promise<PagePic[]> {
+  async function pictures(pages: number[], tags: PageTags = {}, turns: PageTurns = {}): Promise<PagePic[]> {
     const out: PagePic[] = [];
     // the page's printed words go too, so product names and codes on a board are read exactly
-    for (const i of pages) out.push({ page: i, data: toJpeg(await render(i, LONG_SIDE)), media: "image/jpeg", ...(tags[i] ? { tag: tags[i] } : {}), ...(texts[i]?.trim() ? { text: texts[i].replace(/s+/g, " ").trim().slice(0, 2000) } : {}) });
+    for (const i of pages) out.push({ page: i, data: toJpeg(turned(await render(i, LONG_SIDE), turns[i])), media: "image/jpeg", ...(tags[i] ? { tag: tags[i] } : {}), ...(texts[i]?.trim() ? { text: texts[i].replace(/\s+/g, " ").trim().slice(0, 2000) } : {}) });
     return out;
   }
   // a small preview for choosing pages
