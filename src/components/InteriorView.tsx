@@ -327,9 +327,13 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
         labels.push({ el, p: new THREE.Vector3(c.x, base + 0.15, c.z), f: fk, covered });
       }
       const BODY: Record<string, Partial<THREE.MeshStandardMaterialParameters>> = {
-        laminate: { color: 0xe9e4da, roughness: 0.6 }, veneer: { color: 0xa47f5c, roughness: 0.55 }, stainless: { color: 0xc9ccd0, roughness: 0.3, metalness: 0.85 },
-        painted: { color: 0xf2efea, roughness: 0.5 },
+        // body colours a shade deeper than a light floor, so joinery reads as a piece standing in the room
+        laminate: { color: 0xb9ad9c, roughness: 0.6 }, veneer: { color: 0xa47f5c, roughness: 0.55 }, stainless: { color: 0xc9ccd0, roughness: 0.3, metalness: 0.85 },
+        painted: { color: 0xd3cbbf, roughness: 0.5 },
       };
+      const kickM = mat(0x2b2926, { roughness: 0.7 }), edgeM = new THREE.LineBasicMaterial({ color: dark ? 0x141210 : 0x3a352f, transparent: true, opacity: 0.7 });
+      // a thin dark line round each block, as on a drawing
+      const outlineOf = (m: THREE.Mesh) => { const l = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), edgeM); l.position.copy(m.position); m.parent?.add(l); };
       for (const ct of f.items ?? []) {
         const row = ct.top ? cat.find((r) => String(r[0]) === ct.top) : null;
         const topCol = row && typeof row[12] === "string" ? new THREE.Color(row[12] as string) : new THREE.Color(0xdcd6cc);
@@ -339,9 +343,14 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
         const bodyM = ct.body === "stone" ? topM : mat(0xe9e4da, BODY[ct.body] ?? BODY.laminate);
         const c = P(X0 + ct.x + ct.w / 2, Y0 + ct.y + ct.d / 2), TT = 0.03;
         const cg = new THREE.Group(); cg.position.set(c.x, 0, c.z); g.add(cg);
-        const b1 = boxAt(ct.w - 0.04, ct.h - TT, ct.d - 0.04, 0, base + (ct.h - TT) / 2, 0, bodyM, cg);
+        // a dark recessed plinth at the floor, the body on it, the worktop on top
+        const KICK = Math.min(0.1, ct.h / 4);
+        const b0 = boxAt(Math.max(0.1, ct.w - 0.12), KICK, Math.max(0.1, ct.d - 0.1), 0, base + KICK / 2, 0, kickM, cg);
+        const b1 = boxAt(ct.w - 0.04, ct.h - TT - KICK, ct.d - 0.04, 0, base + KICK + (ct.h - TT - KICK) / 2, 0, bodyM, cg);
         const b2 = boxAt(ct.w, TT, ct.d, 0, base + ct.h - TT / 2, 0, topM, cg);
-        b1.userData = b2.userData = { counter: ct.id, floor: fk };
+        outlineOf(b1); outlineOf(b2);
+        b0.userData = b1.userData = b2.userData = { counter: ct.id, floor: fk };
+        counterPick.push(b0);
         counterPick.push(b1, b2); counterGroups[`${fk}:${ct.id}`] = { g: cg, ct, base };
         const el = document.createElement("span"); el.className = "int-lab"; el.textContent = `${ct.name}, ${Math.round(ct.w * 100)} × ${Math.round(ct.d * 100)} cm`; host.appendChild(el);
         labels.push({ el, p: new THREE.Vector3(c.x, base + ct.h + 0.12, c.z), f: fk, covered: false });
