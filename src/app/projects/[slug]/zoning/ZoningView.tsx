@@ -12,7 +12,7 @@ import "./zoning.css";
 type Frame = { x: number; y: number; w: number; d: number; poly: number[][] | null; area: number; from: string };
 type Side = "top" | "bottom" | "left" | "right";
 type Props = {
-  projectId: string; slug: string; name: string; interior: boolean; buildingType: string | null; frame: Frame; landClass: string | null; deedZone: string | null; country: string;
+  projectId: string; slug: string; name: string; interior: boolean; buildingType: string | null; frame: Frame; landClass: string | null; deedZone: string | null; parcel: string | null; lockedBy: string | null; country: string;
   saved: { blocks: ZoningBlock[]; road: string; notes?: string } | null; hasPlan: boolean; planFrom: string | null; editable: boolean;
 };
 
@@ -72,7 +72,7 @@ function example(w: number, d: number, inset: Record<Side, number>, road: Side):
 const ROOM_TYPE: [RegExp, string][] = [[/majlis/i, "majlis"], [/kitchen|pantry/i, "kitchen"], [/garage|carport/i, "garage"], [/wc|toilet/i, "wc"], [/bath|shower/i, "bath"], [/store/i, "store"], [/maid|annex/i, "maid"], [/pergola/i, "terrace"], [/office/i, "office"], [/laundry/i, "laundry"], [/showroom|shop|retail/i, "retail"], [/café|cafe|restaurant/i, "cafe"], [/warehouse|workshop/i, "store"]];
 const typeOf = (n: string, dflt: string) => ROOM_TYPE.find(([re]) => re.test(n))?.[1] ?? dflt;
 
-export default function ZoningView({ projectId, slug, name, interior, buildingType, frame, landClass, deedZone, country, saved, hasPlan, planFrom, editable }: Props) {
+export default function ZoningView({ projectId, slug, name, interior, buildingType, frame, landClass, deedZone, parcel, lockedBy, country, saved, hasPlan, planFrom, editable }: Props) {
   const router = useRouter();
   const { w: PW, d: PD } = frame;
   const [blocks, setBlocks] = useState<ZoningBlock[]>(saved?.blocks ?? []);
@@ -118,7 +118,8 @@ export default function ZoningView({ projectId, slug, name, interior, buildingTy
   async function saveZone(code: string) {
     setZone(code);
     const r = await fetch(`/api/projects/${projectId}/zoning`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ zone: code, country: C.code }) });
-    setStatus(r.ok ? "Zoning class saved to the project" : "Couldn't save the zoning class.");
+    const j = await r.json().catch(() => ({}));
+    setStatus(r.ok ? "Zoning class saved to the project" : j.error ?? "Couldn't save the zoning class.");
   }
 
   // a block dropped from the tray: in the middle of the plot, or where it was let go
@@ -264,6 +265,12 @@ export default function ZoningView({ projectId, slug, name, interior, buildingTy
           {!interior && (
             <section className="zn-card">
               <h2>Zoning class</h2>
+              {lockedBy && rule ? (
+                <div className="zn-lock">
+                  <b>{zoneLabel(rule)}</b>
+                  <span>Locked: read from {lockedBy}. It changes only if a newer deed, permit or UPDA zoning page is uploaded.</span>
+                </div>
+              ) : <>
               <div className="seg mini zn-groups" role="group" aria-label="Kind of zone">
                 {(Object.keys(GROUP_LABEL) as ZoneGroup[]).map((g) => <button key={g} type="button" aria-pressed={group === g} onClick={() => setGroup(g)}>{g === "industrial" ? "Industrial" : g === "commercial" ? "Commercial" : "Residential"}</button>)}
               </div>
@@ -274,8 +281,10 @@ export default function ZoningView({ projectId, slug, name, interior, buildingTy
                   {C.zones.filter((z) => z.group === group).map((z) => <option key={z.code} value={z.code}>{zoneLabel(z)}</option>)}
                 </select>
               </label>
-              {deedZone && <p className="zn-hint">{deedCode && deedCode !== zone ? <b>The title deed reads {deedZone}. </b> : "From the title deed: "}{!deedCode || deedCode === zone ? deedZone : "Check which is right."}</p>}
-              {!deedZone && !zone && <p className="zn-hint">Pick it from the title deed, or add the deed to the project and Claude reads it.</p>}
+              </>}
+              {C.code === "BH" && parcel && <a className="zn-hint zn-link" href={`https://www.upda.gov.bh/en/Parcel_Search.aspx?parcel=${encodeURIComponent(parcel.replace(/\D/g, ""))}`} target="_blank" rel="noopener noreferrer">Check parcel {parcel} on the UPDA parcel search ↗</a>}
+              {deedZone && !lockedBy && <p className="zn-hint">{deedCode && deedCode !== zone ? <b>The title deed reads {deedZone}. </b> : "From the title deed: "}{!deedCode || deedCode === zone ? deedZone : "Check which is right."}</p>}
+              {!deedZone && !zone && <p className="zn-hint">Upload the title deed and Claude reads the class and locks it. Until then, pick it here{parcel ? " from the UPDA parcel search" : ""}.</p>}
               {rule?.caseByCase && <p className="zn-hint"><b>{CASE_BY_CASE_NOTE}</b></p>}
               {rule && !rule.caseByCase && (
                 <dl className="zn-rule">

@@ -31,6 +31,9 @@ export async function POST(req: Request, ctx: RouteContext<"/api/projects/[id]/z
   }
   if (body.country) { site.country = countryOf(body.country).code; patch.site = site; }
   if (body.zone !== undefined) {
+    // a class read from the title deed or permit is the government's record: it stays as read
+    const { data: zl } = await supabase.from("project_layers").select("status, source").eq("project_id", id).eq("layer", "zone").maybeSingle();
+    if (zl?.status === "confirmed" && zl.source !== "Studio") return Response.json({ error: "The zoning class comes from the title deed and can't be changed here." }, { status: 409 });
     const z = countryOf((site.country as string) ?? body.country).zones.find((q) => q.code === body.zone);
     patch.land_class = z ? zoneLabel(z) : "Zoning to confirm";
   }

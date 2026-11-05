@@ -57,7 +57,8 @@ async function Zoning({ params }: { params: PageProps<"/projects/[slug]/zoning">
         <Link href={`/projects/${project.slug}/mood`} className="btn sm ghostb">Mood board</Link>
       </TopBar>
       <ZoningView projectId={project.id} slug={project.slug} name={project.name} interior={interior} buildingType={project.building_type} frame={frame}
-        landClass={project.land_class} deedZone={zoneLayer && zoneLayer.source !== "Studio" ? zoneLayer.note : null} country={site.country ?? "BH"}
+        landClass={project.land_class} deedZone={zoneLayer && zoneLayer.source !== "Studio" ? zoneLayer.note : null} parcel={project.parcel}
+        lockedBy={zoneLayer?.status === "confirmed" && zoneLayer.source !== "Studio" ? zoneLayer.source ?? "the title deed" : null} country={site.country ?? "BH"}
         saved={site.zoning ?? null} hasPlan={rooms.length > 0} planFrom={site.planFrom ?? null} editable={profile?.role !== "client"} />
     </div>
   );

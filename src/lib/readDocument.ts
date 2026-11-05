@@ -10,11 +10,11 @@ import { applyFinishes, earlierNote, finishesContext, mergeFinishes, FINISH_DOCS
 // project details it settles (parcel, zone, plot area and outline, levels, rooms...). Facts only fill fields that are
 // still empty, so a person's entry or an earlier, better source is never overwritten.
 
-const DOC_TYPES = ["deed", "survey", "oid", "brief", "concept", "arch", "cad", "struct", "permit", "benayat", "contract", "orders", "inspect", "paid", "snag", "ccapp", "other"] as const;
-const PHASE_OF: Record<string, number> = { deed: 0, survey: 0, oid: 0, brief: 1, concept: 2, arch: 3, cad: 3, struct: 3, permit: 4, benayat: 4, contract: 5, orders: 5, inspect: 6, paid: 6, snag: 7, ccapp: 7 };
+const DOC_TYPES = ["deed", "zoning", "survey", "oid", "brief", "concept", "arch", "cad", "struct", "permit", "benayat", "contract", "orders", "inspect", "paid", "snag", "ccapp", "other"] as const;
+const PHASE_OF: Record<string, number> = { deed: 0, zoning: 0, survey: 0, oid: 0, brief: 1, concept: 2, arch: 3, cad: 3, struct: 3, permit: 4, benayat: 4, contract: 5, orders: 5, inspect: 6, paid: 6, snag: 7, ccapp: 7 };
 
 export const SYSTEM = `You read documents uploaded to a home or interior design and build project in Bahrain (title deeds, survey certificates, CPR/CR, Benayat building permit applications and permits, architectural and interior drawings, structural drawings, contracts, BOQs, inspection reports, receipts, snag lists, completion papers). Report only what the document shows; leave fields empty when it doesn't state them. Never guess facts.
-- doc_type: deed (title deed), survey (survey/cadastral certificate or site plan), oid (owner ID, CPR or CR), brief, concept (concept or schematic design, mood, 3D views), arch (architectural or interior plans/elevations), cad, struct, permit (building permit), benayat (Benayat application), contract, orders (BOQ, purchase orders), inspect, paid (payments, receipts), snag, ccapp (completion certificate application), other.
+- doc_type: deed (title deed), zoning (a UPDA parcel zoning search page or zoning certificate for a parcel: give its zoning code with its name as land_class, e.g. "RA, private residential A", and the parcel number), survey (survey/cadastral certificate or site plan), oid (owner ID, CPR or CR), brief, concept (concept or schematic design, mood, 3D views), arch (architectural or interior plans/elevations), cad, struct, permit (building permit), benayat (Benayat application), contract, orders (BOQ, purchase orders), inspect, paid (payments, receipts), snag, ccapp (completion certificate application), other.
 - title: a short name for the document as a person would file it, for example "Title deed 2026-TD-17272".
 - summary: one sentence on what it establishes.
 - facts: up to 8 label/value pairs worth showing on the project (zone, plot area, built-up area, permit number, dates, owner).
@@ -273,7 +273,9 @@ File name: ${name}. List the room finishes on these pages.`)).finishes ?? [];
   if (r.block && empty(project.block)) patch.block = r.block;
   if (r.area_name && empty(project.area)) patch.area = r.area_name;
   if ((r.area_name || r.block) && empty(project.place)) patch.place = [r.area_name, r.block && `block ${r.block}`, r.road && `road ${r.road}`].filter(Boolean).join(", ");
-  if (r.land_class && empty(project.land_class)) patch.land_class = r.land_class;
+  // the zoning class from an official document (title deed, survey, permit) replaces whatever was typed in before
+  const official = ["deed", "zoning", "survey", "benayat", "permit"].includes(type ?? "");
+  if (r.land_class && (official || empty(project.land_class))) patch.land_class = r.land_class;
   if (r.plot_area_m2 > 0 && empty(project.plot_area)) patch.plot_area = r.plot_area_m2;
 
   type Site = { plot?: number[][]; edges?: unknown[]; floors?: unknown[]; levels?: { bases: number[]; heights: number[]; slab: number }; planFrom?: string; [k: string]: unknown };
@@ -318,7 +320,7 @@ File name: ${name}. List the room finishes on these pages.`)).finishes ?? [];
     patch.site = { ...site, levels: { bases: read.levels.bases, heights: read.levels.heights.length ? read.levels.heights : site.levels?.heights ?? [], slab: 0.3 } };
     layers.push({ layer: "levels", status: "traced", source: src, note: null });
   }
-  if (r.land_class) layers.push({ layer: "zone", status: type === "benayat" || type === "permit" ? "confirmed" : "traced", source: src, note: r.land_class });
+  if (r.land_class) layers.push({ layer: "zone", status: official ? "confirmed" : "traced", source: src, note: r.land_class });
   if (Object.keys(patch).length) await supabase.from("projects").update(patch).eq("id", project.id);
   for (const l of layers) await supabase.from("project_layers").upsert({ project_id: project.id, ...l, updated_at: new Date().toISOString() }, { onConflict: "project_id,layer" });
 

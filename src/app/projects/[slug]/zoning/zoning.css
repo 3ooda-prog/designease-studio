@@ -54,3 +54,7 @@
 .zn-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .zn-notesbox { font: inherit; font-size: 13.5px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); resize: vertical; }
 .zn-groups { align-self: flex-start; flex-wrap: wrap; }
+.zn-lock { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 8px; background: var(--sunk); border: 1px solid var(--line); }
+.zn-lock b { font-size: 14.5px; color: var(--ink); font-weight: 600; }
+.zn-lock span { font-size: 12.5px; color: var(--ink-3); }
+.zn-link { color: var(--blueprint); text-decoration: underline; text-underline-offset: 2px; }
