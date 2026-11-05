@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { clampOpening, DEFAULT_WIDTH, estimatedOpenings, newId, OPENING_LABEL, type Box, type InteriorSetup, type Opening, type OpeningKind, type Side } from "@/lib/openings";
-import { scalePlan, type Plan } from "@/lib/rooms";
+import { scalePlan, type Counter, type Plan } from "@/lib/rooms";
 import RoomList from "./RoomList";
 import "./interior.css";
 
@@ -13,7 +13,7 @@ import "./interior.css";
 // and stairs between levels. Floors take the finish chosen in the plan below when there is one.
 
 type Room = { r: [number, number, number, number]; id: string; name: string; type: string; enclosed?: boolean };
-type Floor = { name: string; level: string; rooms: Room[] };
+type Floor = { name: string; level: string; rooms: Room[]; items?: Counter[] };
 type Levels = { bases: number[]; heights: number[]; slab?: number };
 type Around = { name: string; kind: string; side: Side };
 type Props = { name: string; plan: Record<string, Floor>; levels?: Levels; choices?: Record<string, string>; cat?: unknown[][]; projectId?: string; setup?: InteriorSetup | null; editable?: boolean; estimate?: string; surroundings?: Around[] };
@@ -44,7 +44,12 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
   const [tool, setTool] = useState<Tool>("door");
   const [width, setWidth] = useState(String(DEFAULT_WIDTH.door));
   const [saved, setSaved] = useState("");
-  const api = useRef<{ show(k: string): void; setMode(m: "view" | "openings" | "rooms"): void; select(key: string | null): void } | null>(null);
+  const api = useRef<{ show(k: string): void; setMode(m: "view" | "openings" | "rooms" | "person"): void; select(key: string | null): void; person(on: boolean): void } | null>(null);
+  // a person standing in the space, for scale: on or off, and where they stand (kept across redraws)
+  const [personOn, setPersonOn] = useState(false);
+  const personAt = useRef<THREE.Vector3 | null>(null);
+  // worktop choices for counters: stone, porcelain and solid surfaces from the catalogue rows the plan already has
+  const tops = useMemo(() => cat.filter((c) => /marble|stone|porcelain|quartz|granite|terrazzo|travertine|onyx|compact|solid|gres/i.test(String(c[2]))).map((c) => ({ id: String(c[0]), name: String(c[1]) })), [cat]);
   const view = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
   const onWall = useRef<(hit: { side: Side; floor: string; along: number; id?: string }) => void>(() => {});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -257,6 +262,23 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
         const covered = floors.slice(i + 1).some(([, u]) => u.rooms.some((o) => mx > o.r[0] && mx < o.r[1] && my > o.r[2] && my < o.r[3]));
         labels.push({ el, p: new THREE.Vector3(c.x, base + 0.15, c.z), f: fk, covered });
       }
+      const BODY: Record<string, Partial<THREE.MeshStandardMaterialParameters>> = {
+        laminate: { color: 0xe9e4da, roughness: 0.6 }, veneer: { color: 0xa47f5c, roughness: 0.55 }, stainless: { color: 0xc9ccd0, roughness: 0.3, metalness: 0.85 },
+        painted: { color: 0xf2efea, roughness: 0.5 },
+      };
+      for (const ct of f.items ?? []) {
+        const row = ct.top ? cat.find((r) => String(r[0]) === ct.top) : null;
+        const topCol = row && typeof row[12] === "string" ? new THREE.Color(row[12] as string) : new THREE.Color(0xdcd6cc);
+        const topM = new THREE.MeshPhysicalMaterial({ color: topCol, roughness: 0.25, clearcoat: 0.6 });
+        const face = row && typeof row[18] === "string" ? String(row[18]).split("#")[0] : null;
+        if (face) new THREE.TextureLoader().setCrossOrigin("anonymous").load(face, (tx) => { tx.colorSpace = THREE.SRGBColorSpace; topM.map = tx; topM.color.set(0xffffff); topM.needsUpdate = true; });
+        const bodyM = ct.body === "stone" ? topM : mat(0xe9e4da, BODY[ct.body] ?? BODY.laminate);
+        const c = P(X0 + ct.x + ct.w / 2, Y0 + ct.y + ct.d / 2), TT = 0.03;
+        boxAt(ct.w - 0.04, ct.h - TT, ct.d - 0.04, c.x, base + (ct.h - TT) / 2, c.z, bodyM, g);
+        boxAt(ct.w, TT, ct.d, c.x, base + ct.h - TT / 2, c.z, topM, g);
+        const el = document.createElement("span"); el.className = "int-lab"; el.textContent = `${ct.name}, ${Math.round(ct.w * 100)} × ${Math.round(ct.d * 100)} cm`; host.appendChild(el);
+        labels.push({ el, p: new THREE.Vector3(c.x, base + ct.h + 0.12, c.z), f: fk, covered: false });
+      }
     });
 
     const cam = new THREE.PerspectiveCamera(36, 1, 0.1, span * 20);
@@ -264,17 +286,32 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
     const ctl = new OrbitControls(cam, R.domElement);
     ctl.target.copy(view.current?.target ?? new THREE.Vector3(0, top * 0.3, 0)); ctl.enableDamping = true; ctl.maxPolarAngle = Math.PI * 0.49; ctl.minDistance = 3; ctl.maxDistance = span * 4;
 
+    const person = new THREE.Group();
+    const skin = new THREE.MeshStandardMaterial({ color: 0x4f6378, roughness: 0.8 });
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 1.1, 6, 14), skin); torso.position.y = 0.72; torso.scale.x = 1.25;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 18, 14), skin); head.position.y = 1.62;
+    torso.castShadow = head.castShadow = true;
+    person.add(torso, head); person.visible = false; scene.add(person);
+    const personLab = document.createElement("span"); personLab.className = "int-lab"; personLab.textContent = "Person, 1.75 m"; personLab.style.display = "none"; host.appendChild(personLab);
+    const placePerson = (at: THREE.Vector3) => { person.position.copy(at); personAt.current = at.clone(); };
+    // to start with, a quarter of the way in from the left, clear of counters set in the middle
+    placePerson(personAt.current ?? P(X0 + (X1 - X0) * 0.22, cy).setY(bases[0]));
     const resize = () => { const w = host.clientWidth, hh = host.clientHeight; R.setSize(w, hh, false); cam.aspect = w / hh; cam.updateProjectionMatrix(); };
     const ro = new ResizeObserver(resize); ro.observe(host); resize();
     const v = new THREE.Vector3(), dir = new THREE.Vector3();
-    let visible = "all", raf = 0, edit = false, roomsMode = false, downAt = [0, 0];
+    let visible = "all", raf = 0, edit = false, roomsMode = false, personMode = false, downAt = [0, 0];
     const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
     const down = (e: PointerEvent) => { downAt = [e.clientX, e.clientY]; };
     const up = (e: PointerEvent) => {
-      if (!(edit || roomsMode) || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
+      if (!(edit || roomsMode || personMode) || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
       const rc = R.domElement.getBoundingClientRect();
       ndc.set(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
       ray.setFromCamera(ndc, cam);
+      if (personMode) {
+        const ph = ray.intersectObjects(roomPick.filter((o) => groups[(o.userData as { floor: string }).floor]?.visible), false)[0];
+        if (ph) placePerson(ph.point.clone().setY(ph.point.y - 0.012));
+        return;
+      }
       if (roomsMode) {
         const rh = ray.intersectObjects(roomPick.filter((o) => groups[(o.userData as { floor: string }).floor]?.visible), false)[0];
         if (rh) onRoom.current(rh.object.userData.floor, rh.object.userData.room);
@@ -302,6 +339,11 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
         o.el.style.display = on ? "" : "none";
         if (on) o.el.style.transform = `translate(${((v.x + 1) / 2) * W}px, ${((1 - v.y) / 2) * H}px) translate(-50%, -50%)`;
       }
+      if (person.visible) {
+        v.copy(person.position).setY(person.position.y + 1.9).project(cam);
+        personLab.style.display = v.z < 1 ? "" : "none";
+        personLab.style.transform = `translate(${((v.x + 1) / 2) * W}px, ${((1 - v.y) / 2) * H}px) translate(-50%, -50%)`;
+      } else personLab.style.display = "none";
       for (const l of labels) {
         v.copy(l.p).project(cam);
         const shownIdx = visible === "all" ? floors.length - 1 : floors.findIndex(([fk]) => fk === visible);
@@ -318,7 +360,8 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
         const idx = floors.findIndex(([fk]) => fk === k);
         floors.forEach(([fk], i) => { groups[fk].visible = k === "all" || i <= idx; });
       },
-      setMode(m) { edit = m === "openings"; roomsMode = m === "rooms"; R.domElement.style.cursor = edit ? "crosshair" : roomsMode ? "pointer" : ""; },
+      setMode(m) { edit = m === "openings"; roomsMode = m === "rooms"; personMode = m === "person"; R.domElement.style.cursor = edit ? "crosshair" : roomsMode || personMode ? "pointer" : ""; },
+      person(on) { person.visible = on; },
       select(key) {
         for (const [k, m] of Object.entries(roomMesh)) { const mt = m.material as THREE.MeshStandardMaterial; mt.emissive.set(k === key ? 0xb5652a : 0x000000); mt.emissiveIntensity = k === key ? 0.45 : 0; }
       },
@@ -338,7 +381,8 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
   }, [floors, outline, levels, ops]);
 
   useEffect(() => { api.current?.show(show); }, [show, ops, floors]);
-  useEffect(() => { api.current?.setMode(panel ?? "view"); }, [panel, ops, floors]);
+  useEffect(() => { api.current?.setMode(panel ?? (personOn ? "person" : "view")); }, [panel, personOn, ops, floors]);
+  useEffect(() => { api.current?.person(personOn); }, [personOn, ops, floors]);
   useEffect(() => { api.current?.select(panel === "rooms" && sel ? `${sel.floor}:${sel.id}` : null); }, [panel, sel, ops, floors]);
 
   return (
@@ -362,13 +406,14 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
           </div>
         )}
         {panel === "rooms" && (
-          <RoomList plan={plan as Plan} order={floors.map(([k]) => k)} outline={outline} saved={roomsSaved} sel={sel} setSel={setSel}
+          <RoomList plan={plan as Plan} order={floors.map(([k]) => k)} outline={outline} saved={roomsSaved} sel={sel} setSel={setSel} tops={tops}
             onChange={(p) => changeRooms(p)}
             onScale={(w, l) => { const s2 = scalePlan(plan as Plan, ops, outline, w, l); changeRooms(s2.plan, s2.ops); }} />
         )}
         <div className="ihero-bar">
         {editable && <button type="button" className="btn sm" aria-pressed={panel === "rooms"} onClick={() => setPanel((p) => (p === "rooms" ? null : "rooms"))}>{panel === "rooms" ? "Done" : "Rooms"}</button>}
         {editable && <button type="button" className="btn sm" aria-pressed={editing} onClick={() => setPanel((p) => (p === "openings" ? null : "openings"))}>{editing ? "Done" : "Doors and shopfront"}</button>}
+        <button type="button" className="btn sm ghostb" aria-pressed={personOn} onClick={() => setPersonOn((v) => !v)} title="A 1.75 m person; click a floor to move them">{personOn ? "Hide the person" : "Person for scale"}</button>
         {floors.length > 1 && (
           <div className="seg" role="group" aria-label="Show storeys">
             {/* a storey shows itself and everything below it, so the top one is the whole space */}

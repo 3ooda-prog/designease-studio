@@ -1,6 +1,9 @@
 import { createClient } from "@/lib/supabase/server";
-import { massing, ROOM_TYPES, type Plan } from "@/lib/rooms";
+import { massing, ROOM_TYPES, type Counter, type Plan } from "@/lib/rooms";
 import type { Opening } from "@/lib/openings";
+
+// the bodies a counter can have (as COUNTER_BODIES in rooms.ts)
+const BODIES = ["laminate", "veneer", "stainless", "painted", "stone"];
 
 // Saves the room list as the studio checked it: the plan, the storeys' massing that follows from it, the outline when
 // the plot was only estimated from the rooms, and (after a size correction) the openings. The plan is marked as set
@@ -21,7 +24,14 @@ export async function POST(req: Request, ctx: RouteContext<"/api/projects/[id]/r
       const name = String(r.name ?? "Room").slice(0, 60) || "Room";
       return [{ r: v.map(r2) as [number, number, number, number], id: String(r.id).slice(0, 24), name, group: name, type: (ROOM_TYPES as readonly string[]).includes(r.type) ? r.type : "other", enclosed: !!r.enclosed }];
     });
-    if (rooms.length) plan[k.slice(0, 4)] = { name: String(f.name ?? k).slice(0, 40), level: String(f.level ?? "+0.00").slice(0, 10), rooms };
+    // counters and worktops in the space, sizes kept within what joinery can be
+    const n = (v: unknown, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number(v) || 0));
+    const items: Counter[] = (Array.isArray(f?.items) ? f.items : []).slice(0, 40).map((c, i) => ({
+      id: String(c.id ?? `counter${i + 1}`).slice(0, 24), name: String(c.name ?? "Counter").slice(0, 60) || "Counter",
+      x: r2(n(c.x, 0, 200)), y: r2(n(c.y, 0, 200)), w: r2(n(c.w, 0.2, 12)), d: r2(n(c.d, 0.2, 3)), h: r2(n(c.h, 0.3, 2.4)),
+      top: c.top ? String(c.top).slice(0, 60) : null, body: BODIES.includes(c.body) ? c.body : "laminate",
+    }));
+    if (rooms.length) plan[k.slice(0, 4)] = { name: String(f.name ?? k).slice(0, 40), level: String(f.level ?? "+0.00").slice(0, 10), rooms, ...(items.length ? { items } : {}) };
   }
   if (!Object.keys(plan).length) return Response.json({ error: "The plan needs at least one room." }, { status: 400 });
 
