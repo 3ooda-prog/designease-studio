@@ -4,7 +4,14 @@
 import type { Box, Opening } from "@/lib/openings";
 
 export const ROOM_TYPES = ["bedroom", "bath", "wc", "kitchen", "living", "majlis", "dining", "family", "lobby", "entry", "stair", "dress", "maid", "laundry", "store", "garage", "balcony", "terrace", "pool", "garden", "parking", "play", "office", "retail", "cafe", "void", "other"] as const;
-export type PlanRoom = { r: [number, number, number, number]; id: string; name: string; type: string; group?: string; enclosed?: boolean };
+export type PlanRoom = { r: [number, number, number, number]; id: string; name: string; type: string; group?: string; enclosed?: boolean; walls?: RoomWalls };
+// a room's walls side by side: up or not, and the doors and openings in each (at: metres from the side's start, the
+// left end of top and bottom, the top end of left and right)
+export type WallSide = "top" | "bottom" | "left" | "right";
+export const WALL_SIDES: WallSide[] = ["top", "bottom", "left", "right"];
+export type WallGap = { at: number; w: number; kind: "door" | "opening" };
+export type RoomWall = { on: boolean; gaps: WallGap[] };
+export type RoomWalls = Record<WallSide, RoomWall>;
 export type PlanFloor = { name: string; level: string; rooms: PlanRoom[]; items?: Counter[] };
 export type Plan = Record<string, PlanFloor>;
 
@@ -20,13 +27,14 @@ export function scalePlan(plan: Plan, ops: Opening[], b: Box, width: number, len
   return { plan: next, ops: nextOps };
 }
 
-// A new room: a 2 by 1.8 m enclosed room in the middle of the outline, with an id unique on its storey.
-export function newRoom(floor: PlanFloor, b: Box, name = "New room", type = "wc"): PlanRoom {
+// A new area: 2 by 1.8 m in the middle of the outline, open to start with (walls go up side by side once it's
+// placed), with an id unique on its storey.
+export function newRoom(floor: PlanFloor, b: Box, name = "New area", type = "other"): PlanRoom {
   const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 12) || "room";
   let id = base, n = 2;
   while (floor.rooms.some((r) => r.id === id)) id = `${base}${n++}`;
   const cx = (b[0] + b[1]) / 2, cy = (b[2] + b[3]) / 2;
-  return { id, name, type, group: name, enclosed: true, r: [r2(cx - 1), r2(cx + 1), r2(cy - 0.9), r2(cy + 0.9)] };
+  return { id, name, type, group: name, enclosed: false, r: [r2(cx - 1), r2(cx + 1), r2(cy - 0.9), r2(cy + 0.9)] };
 }
 
 // Spaces open to the sky: they stay in the finishes plan (deck tiles, pool tiles) but aren't walled or roofed in 3D.
@@ -85,4 +93,40 @@ export function splitRoom(floor: PlanFloor, id: string, across: boolean, at: num
   const a: PlanRoom = { ...r, name: `${r.name}, ${na}`, group: `${r.name}, ${na}`, enclosed: false, r: across ? [x0, r2(cut), y0, y1] : [x0, x1, y0, r2(cut)] };
   const b: PlanRoom = { ...r, id: bid, name: `${r.name}, ${nb}`, group: `${r.name}, ${nb}`, enclosed: false, r: across ? [r2(cut), x1, y0, y1] : [x0, x1, r2(cut), y1] };
   return { ...floor, rooms: [...floor.rooms.slice(0, i), a, b, ...floor.rooms.slice(i + 1)] };
+}
+
+// The walls a room has. Set by hand, they are kept as set; otherwise a walled room gets a wall on every side that isn't
+// the unit's own outer wall, with a door on the side facing the middle of the unit, and an open zone gets none.
+export const sideLength = (r: PlanRoom, k: WallSide) => (k === "top" || k === "bottom" ? r.r[1] - r.r[0] : r.r[3] - r.r[2]);
+export function wallsOf(r: PlanRoom, b: Box): RoomWalls {
+  if (r.walls) return r.walls;
+  const [x0, x1, y0, y1] = r.r, near = (p: number, q: number) => Math.abs(p - q) < 0.05;
+  const shell: Record<WallSide, boolean> = { top: near(y0, b[2]), bottom: near(y1, b[3]), left: near(x0, b[0]), right: near(x1, b[1]) };
+  const walls = Object.fromEntries(WALL_SIDES.map((k) => [k, { on: !!r.enclosed && !shell[k], gaps: [] as WallGap[] }])) as RoomWalls;
+  if (r.enclosed) {
+    const cx = (b[0] + b[1]) / 2, cy = (b[2] + b[3]) / 2, dx = cx - (x0 + x1) / 2, dy = cy - (y0 + y1) / 2;
+    const first: WallSide[] = Math.abs(dx) > Math.abs(dy) ? [dx < 0 ? "left" : "right", dy < 0 ? "top" : "bottom"] : [dy < 0 ? "top" : "bottom", dx < 0 ? "left" : "right"];
+    const side = [...first, ...WALL_SIDES].find((k) => walls[k].on);
+    if (side) { const len = sideLength(r, side); walls[side].gaps = [{ at: r2(Math.max(0, len / 2 - 0.45)), w: Math.min(0.9, len), kind: "door" }]; }
+  }
+  return walls;
+}
+
+// Moves one edge of a room, and the matching edge of any room it shares that line with, so zones split from one space
+// stay touching. Rooms keep at least 30 cm.
+export function moveEdge(floor: PlanFloor, id: string, side: WallSide, to: number): PlanFloor {
+  const r = floor.rooms.find((q) => q.id === id);
+  if (!r) return floor;
+  const IDX = { left: 0, right: 1, top: 2, bottom: 3 }, OPP = { left: 1, right: 0, top: 3, bottom: 2 };
+  const idx = IDX[side], opp = OPP[side], from = r.r[idx];
+  const along = side === "left" || side === "right" ? [2, 3] : [0, 1];
+  const ok = (q: PlanRoom, i: number, v: number) => (i === 0 || i === 2 ? q.r[i + 1] - v : v - q.r[i - 1]) >= 0.3;
+  const set = (q: PlanRoom, i: number, v: number) => ({ ...q, r: q.r.map((x, j) => (j === i ? r2(v) : x)) as PlanRoom["r"] });
+  if (!ok(r, idx, to)) return floor;
+  const rooms = floor.rooms.map((q) => {
+    if (q.id === id) return set(q, idx, to);
+    const shares = Math.abs(q.r[opp] - from) < 0.02 && Math.min(q.r[along[1]], r.r[along[1]]) - Math.max(q.r[along[0]], r.r[along[0]]) > 0.05;
+    return shares && ok(q, opp, to) ? set(q, opp, to) : q;
+  });
+  return { ...floor, rooms };
 }

@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import { massing, ROOM_TYPES, type Counter, type Plan } from "@/lib/rooms";
+import { massing, ROOM_TYPES, WALL_SIDES, type Counter, type Plan, type RoomWalls } from "@/lib/rooms";
 import type { Opening } from "@/lib/openings";
 
 // the bodies a counter can have (as COUNTER_BODIES in rooms.ts)
@@ -23,7 +23,17 @@ export async function POST(req: Request, ctx: RouteContext<"/api/projects/[id]/r
       const v = (r.r ?? []).map(Number);
       if (v.length !== 4 || !v.every(Number.isFinite) || v[1] - v[0] < 0.2 || v[3] - v[2] < 0.2) return [];
       const name = String(r.name ?? "Room").slice(0, 60) || "Room";
-      return [{ r: v.map(r2) as [number, number, number, number], id: String(r.id).slice(0, 24), name, group: name, type: (ROOM_TYPES as readonly string[]).includes(r.type) ? r.type : "other", enclosed: !!r.enclosed }];
+      // walls set side by side: up or not, with up to 6 doors or openings each
+      const walls = r.walls && typeof r.walls === "object" ? Object.fromEntries(WALL_SIDES.map((k) => {
+        const w = (r.walls as Record<string, { on?: unknown; gaps?: unknown }>)[k] ?? {};
+        const gaps = (Array.isArray(w.gaps) ? w.gaps : []).slice(0, 6).flatMap((g: { at?: unknown; w?: unknown; kind?: unknown }) => {
+          const at = Number(g.at), gw = Number(g.w);
+          return Number.isFinite(at) && Number.isFinite(gw) && gw >= 0.3 ? [{ at: r2(Math.max(0, at)), w: r2(Math.min(gw, 20)), kind: g.kind === "opening" ? "opening" as const : "door" as const }] : [];
+        });
+        return [k, { on: !!w.on, gaps }];
+      })) as RoomWalls : undefined;
+      const enclosed = walls ? WALL_SIDES.some((k) => walls[k].on) : !!r.enclosed;
+      return [{ r: v.map(r2) as [number, number, number, number], id: String(r.id).slice(0, 24), name, group: name, type: (ROOM_TYPES as readonly string[]).includes(r.type) ? r.type : "other", enclosed, ...(walls ? { walls } : {}) }];
     });
     // counters and worktops in the space, sizes kept within what joinery can be
     const n = (v: unknown, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number(v) || 0));

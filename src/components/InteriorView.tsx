@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { clampOpening, DEFAULT_WIDTH, estimatedOpenings, newId, OPENING_LABEL, type Box, type InteriorSetup, type Opening, type OpeningKind, type Side } from "@/lib/openings";
-import { scalePlan, type Counter, type Plan } from "@/lib/rooms";
+import { moveEdge, scalePlan, sideLength, WALL_SIDES, wallsOf, type Counter, type Plan, type PlanRoom, type WallSide } from "@/lib/rooms";
 import RoomList from "./RoomList";
 import "./interior.css";
 
@@ -53,9 +53,26 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
   const view = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
   const onWall = useRef<(hit: { side: Side; floor: string; along: number; id?: string }) => void>(() => {});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // names in the 3D: off unless asked for, and shown while the room list is open
+  const [labelsOn, setLabelsOn] = useState(false);
+  const showLabels = useRef(false);
+  useEffect(() => { showLabels.current = labelsOn || panel === "rooms"; }, [labelsOn, panel]);
+  // undo: the plan and openings as they were before each change (quick edits in a row, like typing a name, count once)
+  const hist = useRef<{ plan: Record<string, Floor>; ops: Opening[] }[]>([]);
+  const lastPush = useRef(0);
+  const [canUndo, setCanUndo] = useState(false);
+  const remember = () => {
+    const now = Date.now();
+    if (now - lastPush.current > 800) { hist.current.push({ plan, ops }); if (hist.current.length > 60) hist.current.shift(); setCanUndo(true); }
+    lastPush.current = now;
+  };
+  // dragging in the 3D: a counter to a new spot, a room's edge to a new line
+  const onCounterMove = useRef<(floor: string, id: string, x: number, y: number) => void>(() => {});
+  const onEdge = useRef<(floor: string, id: string, side: WallSide, to: number) => void>(() => {});
 
   // a person's change is saved shortly after the last click, and marks the openings as set by hand
   function change(next: Opening[]) {
+    remember();
     setOps(next); setSource("hand");
     if (!projectId) return;
     setSaved("Saving…");
@@ -67,6 +84,7 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
   }
   // the room list's changes: shown at once, saved shortly after the last edit, marked as checked by the studio
   function changeRooms(next: Plan, nextOps?: Opening[]) {
+    remember();
     setPlan(next as Record<string, Floor>);
     if (nextOps) { setOps(nextOps); setSource("hand"); }
     if (!projectId) return;
@@ -78,6 +96,33 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
       setRoomsSaved(r.ok ? "Saved" : j.error ?? "Couldn't save. Check you're signed in.");
     }, 700);
   }
+  // step back one change, and save the plan and openings as they were
+  function undo() {
+    const prev = hist.current.pop();
+    setCanUndo(hist.current.length > 0);
+    if (!prev) return;
+    lastPush.current = 0;
+    setPlan(prev.plan); setOps(prev.ops);
+    if (!projectId) return;
+    setRoomsSaved("Saving…"); setSaved("Saving…");
+    fetch(`/api/projects/${projectId}/rooms`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ plan: prev.plan, openings: prev.ops }) })
+      .then((r) => { const m = r.ok ? "Saved" : "Couldn't save. Check you're signed in."; setRoomsSaved(m); setSaved(m); });
+  }
+  useEffect(() => {
+    onCounterMove.current = (fk, id, x, y) => changeRooms({ ...plan, [fk]: { ...plan[fk], items: (plan[fk].items ?? []).map((c) => (c.id === id ? { ...c, x, y } : c)) } } as Plan);
+    onEdge.current = (fk, id, side, to) => changeRooms({ ...plan, [fk]: moveEdge(plan[fk] as Plan[string], id, side, to) } as Plan);
+  });
+  // Ctrl+Z (or ⌘Z) steps back while editing, unless the cursor is in a box
+  useEffect(() => {
+    if (!editable) return;
+    const k = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "z" || e.shiftKey) return;
+      if ((e.target as HTMLElement)?.closest?.("input, textarea, select")) return;
+      e.preventDefault(); undo();
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  });
   useEffect(() => {
     onWall.current = ({ side, floor, along, id }) => {
       if (tool === "remove") {
@@ -202,6 +247,8 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
     // storeys
     const groups: Record<string, THREE.Group> = {};
     const roomPick: THREE.Object3D[] = [], roomMesh: Record<string, THREE.Mesh> = {};
+    const counterPick: THREE.Object3D[] = [], counterGroups: Record<string, { g: THREE.Group; ct: Counter; base: number }> = {};
+    const roomAt: Record<string, { r: Room; base: number }> = {};
     // what lies beyond each wall (neighbouring units, parking, the passage), written on the ground just outside it
     const outside: { el: HTMLSpanElement; p: THREE.Vector3 }[] = [];
     (Object.keys(sides) as Side[]).forEach((k) => {
@@ -240,21 +287,38 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
         }
         const fl = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.04, d - 0.04), mat(finishOf(fk, r.id) ?? TINT[r.type] ?? 0xd6ccbd, { roughness: 0.55 }));
         fl.rotation.x = -Math.PI / 2; fl.position.set(c.x, base + 0.012, c.z); fl.receiveShadow = true; g.add(fl);
-        fl.userData = { floor: fk, room: r.id }; roomPick.push(fl); roomMesh[`${fk}:${r.id}`] = fl;
+        fl.userData = { floor: fk, room: r.id }; roomPick.push(fl); roomMesh[`${fk}:${r.id}`] = fl; roomAt[`${fk}:${r.id}`] = { r, base };
         const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => P(x, y).setY(base + 0.02))), new THREE.LineBasicMaterial({ color: dark ? 0x8a8074 : 0x9b8e7c }));
         g.add(edge);
-        if (r.enclosed ?? ENCLOSED.has(r.type)) {
-          // enclosed rooms get their own walls, with a door toward the middle of the unit
+        {
+          // the room's own walls, side by side, each with its doors and openings (a walled room with none set gets
+          // walls inside the unit and one door toward the middle)
           const wm = mat(dark ? 0xc9c1b5 : 0xf7f4ef);
-          const dx = cx - (x0 + x1) / 2, dy = cy - (y0 + y1) / 2;
-          const toward = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right") : (dy < 0 ? "top" : "bottom");
-          const run = (side: string, len: number, px: number, pz: number, rot: number) => {
-            if (side !== toward) { const b = boxAt(len, h - 0.05, 0.1, px, base + (h - 0.05) / 2, pz, wm, g); b.rotation.y = rot; return; }
-            const part = (len - 0.9) / 2;
-            [-1, 1].forEach((sgn) => { const b = boxAt(part, h - 0.05, 0.1, 0, base + (h - 0.05) / 2, 0, wm, g); b.rotation.y = rot; const off = sgn * (0.45 + part / 2); b.position.set(px + (rot ? 0 : off), b.position.y, pz + (rot ? off : 0)); });
-          };
-          run("top", w, c.x, c.z - d / 2, 0); run("bottom", w, c.x, c.z + d / 2, 0);
-          run("left", d, c.x - w / 2, c.z, Math.PI / 2); run("right", d, c.x + w / 2, c.z, Math.PI / 2);
+          const ws = wallsOf({ ...r, enclosed: r.enclosed ?? ENCLOSED.has(r.type) } as PlanRoom, outline), H = h - 0.05;
+          for (const k of WALL_SIDES) {
+            const wl = ws[k];
+            if (!wl.on) continue;
+            const len = sideLength(r as PlanRoom, k), horiz = k === "top" || k === "bottom";
+            const sx = k === "right" ? x1 : x0, sy = k === "bottom" ? y1 : y0;
+            // a piece of wall from a to b along the side, between heights lo and hi
+            const seg = (a: number, b2: number, lo: number, hi: number, m: THREE.Material, t = 0.1) => {
+              if (b2 - a < 0.02 || hi - lo < 0.02) return;
+              const pc = horiz ? P(sx + (a + b2) / 2, sy) : P(sx, sy + (a + b2) / 2);
+              const bx = boxAt(b2 - a, hi - lo, t, pc.x, base + (lo + hi) / 2, pc.z, m, g); if (!horiz) bx.rotation.y = Math.PI / 2;
+            };
+            const gaps = wl.gaps.map((q) => ({ ...q, at: Math.max(0, Math.min(q.at, len - 0.3)), w: Math.min(q.w, len) })).sort((p, q) => p.at - q.at);
+            let from = 0;
+            for (const q of gaps) { seg(from, Math.max(from, q.at), 0, H, wm); from = Math.max(from, q.at + q.w); }
+            seg(from, len, 0, H, wm);
+            for (const q of gaps) {
+              const a = q.at, b2 = Math.min(len, q.at + q.w);
+              if (q.kind === "door") {
+                const head = Math.min(2.2, H - 0.1);
+                seg(a, b2, head, H, wm);
+                seg(a, a + 0.05, 0, head, frameM, 0.14); seg(b2 - 0.05, b2, 0, head, frameM, 0.14); seg(a, b2, head - 0.05, head, frameM, 0.14);
+              }
+            }
+          }
         }
         if (r.type === "stair" && i === 0 && floors.length > 1) stairs(g, r, c, base, bases[1] - base, /spiral/i.test(r.name), frameM, mat(0x8d6a4b, { roughness: 0.6 }));
         const el = document.createElement("span"); el.className = "int-lab"; el.textContent = r.name; host.appendChild(el);
@@ -274,8 +338,11 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
         if (face) new THREE.TextureLoader().setCrossOrigin("anonymous").load(face, (tx) => { tx.colorSpace = THREE.SRGBColorSpace; topM.map = tx; topM.color.set(0xffffff); topM.needsUpdate = true; });
         const bodyM = ct.body === "stone" ? topM : mat(0xe9e4da, BODY[ct.body] ?? BODY.laminate);
         const c = P(X0 + ct.x + ct.w / 2, Y0 + ct.y + ct.d / 2), TT = 0.03;
-        boxAt(ct.w - 0.04, ct.h - TT, ct.d - 0.04, c.x, base + (ct.h - TT) / 2, c.z, bodyM, g);
-        boxAt(ct.w, TT, ct.d, c.x, base + ct.h - TT / 2, c.z, topM, g);
+        const cg = new THREE.Group(); cg.position.set(c.x, 0, c.z); g.add(cg);
+        const b1 = boxAt(ct.w - 0.04, ct.h - TT, ct.d - 0.04, 0, base + (ct.h - TT) / 2, 0, bodyM, cg);
+        const b2 = boxAt(ct.w, TT, ct.d, 0, base + ct.h - TT / 2, 0, topM, cg);
+        b1.userData = b2.userData = { counter: ct.id, floor: fk };
+        counterPick.push(b1, b2); counterGroups[`${fk}:${ct.id}`] = { g: cg, ct, base };
         const el = document.createElement("span"); el.className = "int-lab"; el.textContent = `${ct.name}, ${Math.round(ct.w * 100)} × ${Math.round(ct.d * 100)} cm`; host.appendChild(el);
         labels.push({ el, p: new THREE.Vector3(c.x, base + ct.h + 0.12, c.z), f: fk, covered: false });
       }
@@ -301,12 +368,62 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
     const v = new THREE.Vector3(), dir = new THREE.Vector3();
     let visible = "all", raf = 0, edit = false, roomsMode = false, personMode = false, downAt = [0, 0];
     const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-    const down = (e: PointerEvent) => { downAt = [e.clientX, e.clientY]; };
-    const up = (e: PointerEvent) => {
-      if (!(edit || roomsMode || personMode) || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
+    const aim = (e: PointerEvent) => {
       const rc = R.domElement.getBoundingClientRect();
       ndc.set(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
       ray.setFromCamera(ndc, cam);
+    };
+    const snap = (n: number) => Math.round(n * 20) / 20;   // 5 cm steps
+    const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), onPlane = new THREE.Vector3();
+    let drag: null | { kind: "counter"; key: string; off: THREE.Vector3; x: number; y: number } | { kind: "edge"; key: string; side: WallSide; bar: THREE.Mesh; to: number; from: number } = null;
+    let handles: THREE.Mesh[] = [];
+    const down = (e: PointerEvent) => {
+      downAt = [e.clientX, e.clientY];
+      if (!roomsMode) return;
+      aim(e);
+      const hit = ray.intersectObjects([...handles, ...counterPick.filter((o) => groups[(o.userData as { floor: string }).floor]?.visible)], false)[0];
+      if (!hit) return;
+      const u = hit.object.userData as { counter?: string; floor: string; edge?: WallSide; room?: string };
+      if (u.edge && u.room) {
+        const ra = roomAt[`${u.floor}:${u.room}`];
+        floorPlane.constant = -(ra.base + 0.05);
+        drag = { kind: "edge", key: `${u.floor}:${u.room}`, side: u.edge, bar: hit.object as THREE.Mesh, to: 0, from: 0 };
+        drag.to = drag.from = ra.r.r[{ left: 0, right: 1, top: 2, bottom: 3 }[u.edge]];
+      } else if (u.counter) {
+        const cg = counterGroups[`${u.floor}:${u.counter}`];
+        floorPlane.constant = -cg.base;
+        ray.ray.intersectPlane(floorPlane, onPlane);
+        drag = { kind: "counter", key: `${u.floor}:${u.counter}`, off: onPlane.clone().sub(cg.g.position), x: cg.ct.x, y: cg.ct.y };
+      } else return;
+      ctl.enabled = false; R.domElement.style.cursor = "grabbing";
+      try { R.domElement.setPointerCapture(e.pointerId); } catch { /* a pointer the browser no longer tracks */ }
+    };
+    const move = (e: PointerEvent) => {
+      if (!drag) return;
+      aim(e);
+      if (!ray.ray.intersectPlane(floorPlane, onPlane)) return;
+      if (drag.kind === "counter") {
+        const { g: cg, ct } = counterGroups[drag.key];
+        const p = onPlane.clone().sub(drag.off);
+        drag.x = snap(Math.min(Math.max(0, p.x + cx - X0 - ct.w / 2), X1 - X0 - ct.w));
+        drag.y = snap(Math.min(Math.max(0, p.z + cy - Y0 - ct.d / 2), Y1 - Y0 - ct.d));
+        const c = P(X0 + drag.x + ct.w / 2, Y0 + drag.y + ct.d / 2); cg.position.set(c.x, 0, c.z);
+      } else {
+        const horiz = drag.side === "top" || drag.side === "bottom";
+        drag.to = snap(horiz ? Math.min(Math.max(onPlane.z + cy, Y0), Y1) : Math.min(Math.max(onPlane.x + cx, X0), X1));
+        if (horiz) drag.bar.position.z = drag.to - cy; else drag.bar.position.x = drag.to - cx;
+      }
+    };
+    const up = (e: PointerEvent) => {
+      if (drag) {
+        const d0 = drag; drag = null; ctl.enabled = true; R.domElement.style.cursor = "pointer";
+        const [fk, id] = d0.key.split(":");
+        if (d0.kind === "counter") { const ct = counterGroups[d0.key].ct; if (d0.x !== ct.x || d0.y !== ct.y) onCounterMove.current(fk, id, d0.x, d0.y); }
+        else if (Math.abs(d0.to - d0.from) > 0.001) onEdge.current(fk, id, d0.side, d0.to);
+        return;
+      }
+      if (!(edit || roomsMode || personMode) || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
+      aim(e);
       if (personMode) {
         const ph = ray.intersectObjects(roomPick.filter((o) => groups[(o.userData as { floor: string }).floor]?.visible), false)[0];
         if (ph) placePerson(ph.point.clone().setY(ph.point.y - 0.012));
@@ -325,6 +442,7 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
     };
     R.domElement.addEventListener("pointerdown", down);
     R.domElement.addEventListener("pointerup", up);
+    R.domElement.addEventListener("pointermove", move);
     const tick = () => {
       raf = requestAnimationFrame(tick);
       ctl.update();
@@ -334,6 +452,7 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
       R.render(scene, cam);
       const W = host.clientWidth, H = host.clientHeight;
       for (const o of outside) {
+        if (!showLabels.current) { o.el.style.display = "none"; continue; }
         v.copy(o.p).project(cam);
         const on = v.z < 1 && Math.abs(v.x) < 1 && Math.abs(v.y) < 1;
         o.el.style.display = on ? "" : "none";
@@ -345,6 +464,7 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
         personLab.style.transform = `translate(${((v.x + 1) / 2) * W}px, ${((1 - v.y) / 2) * H}px) translate(-50%, -50%)`;
       } else personLab.style.display = "none";
       for (const l of labels) {
+        if (!showLabels.current) { l.el.style.display = "none"; continue; }
         v.copy(l.p).project(cam);
         const shownIdx = visible === "all" ? floors.length - 1 : floors.findIndex(([fk]) => fk === visible);
         const li = floors.findIndex(([fk]) => fk === l.f);
@@ -364,13 +484,26 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
       person(on) { person.visible = on; },
       select(key) {
         for (const [k, m] of Object.entries(roomMesh)) { const mt = m.material as THREE.MeshStandardMaterial; mt.emissive.set(k === key ? 0xb5652a : 0x000000); mt.emissiveIntensity = k === key ? 0.45 : 0; }
+        // a bar on each edge of the chosen room, to drag
+        handles.forEach((hd) => { hd.parent?.remove(hd); hd.geometry.dispose(); });
+        handles = [];
+        const ra = key ? roomAt[key] : null;
+        if (!ra) return;
+        const [fk, id] = key!.split(":"), [x0, x1, y0, y1] = ra.r.r, hm = new THREE.MeshStandardMaterial({ color: 0xbf6c2d, emissive: 0xbf6c2d, emissiveIntensity: 0.35 });
+        const bar = (side: WallSide, len: number, x: number, y: number, along: boolean) => {
+          const m = new THREE.Mesh(new THREE.BoxGeometry(along ? len : 0.12, 0.08, along ? 0.12 : len), hm);
+          const p = P(x, y); m.position.set(p.x, ra.base + 0.05, p.z); m.userData = { edge: side, room: id, floor: fk };
+          groups[fk].add(m); handles.push(m);
+        };
+        bar("top", x1 - x0, (x0 + x1) / 2, y0, true); bar("bottom", x1 - x0, (x0 + x1) / 2, y1, true);
+        bar("left", y1 - y0, x0, (y0 + y1) / 2, false); bar("right", y1 - y0, x1, (y0 + y1) / 2, false);
       },
     };
     api.current.show(visible);
     return () => {
       view.current = { pos: cam.position.clone(), target: ctl.target.clone() };
       cancelAnimationFrame(raf); ro.disconnect(); ctl.dispose(); env.dispose();
-      R.domElement.removeEventListener("pointerdown", down); R.domElement.removeEventListener("pointerup", up);
+      R.domElement.removeEventListener("pointerdown", down); R.domElement.removeEventListener("pointerup", up); R.domElement.removeEventListener("pointermove", move);
       scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); const mt = m.material as THREE.Material | THREE.Material[] | undefined; (Array.isArray(mt) ? mt : mt ? [mt] : []).forEach((x) => x.dispose()); });
       // hand the canvas back at once: browsers allow only a handful of live 3D canvases per page, and this one is
       // rebuilt on every edit
@@ -413,6 +546,8 @@ export default function InteriorView({ name, plan: givenPlan, levels, choices = 
         <div className="ihero-bar">
         {editable && <button type="button" className="btn sm" aria-pressed={panel === "rooms"} onClick={() => setPanel((p) => (p === "rooms" ? null : "rooms"))}>{panel === "rooms" ? "Done" : "Rooms"}</button>}
         {editable && <button type="button" className="btn sm" aria-pressed={editing} onClick={() => setPanel((p) => (p === "openings" ? null : "openings"))}>{editing ? "Done" : "Doors and shopfront"}</button>}
+        {editable && <button type="button" className="btn sm ghostb" disabled={!canUndo} onClick={undo} title="Undo the last change (Ctrl+Z)">Undo</button>}
+        <button type="button" className="btn sm ghostb" aria-pressed={labelsOn} onClick={() => setLabelsOn((v) => !v)}>{labelsOn ? "Hide names" : "Show names"}</button>
         <button type="button" className="btn sm ghostb" aria-pressed={personOn} onClick={() => setPersonOn((v) => !v)} title="A 1.75 m person; click a floor to move them">{personOn ? "Hide the person" : "Person for scale"}</button>
         {floors.length > 1 && (
           <div className="seg" role="group" aria-label="Show storeys">

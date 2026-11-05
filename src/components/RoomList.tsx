@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { Box } from "@/lib/openings";
-import { BODY_LABEL, COUNTER_BODIES, counterQuantities, newCounter, newRoom, ROOM_TYPES, splitRoom, type Counter, type Plan, type PlanRoom } from "@/lib/rooms";
+import { BODY_LABEL, COUNTER_BODIES, counterQuantities, newCounter, newRoom, ROOM_TYPES, sideLength, splitRoom, WALL_SIDES, wallsOf, type Counter, type Plan, type PlanRoom, type RoomWall, type RoomWalls, type WallGap } from "@/lib/rooms";
 
 // The rooms Claude traced, for the studio to check: rename, retype, mark walled or open, move and resize, add what
 // the drawings don't show (a WC the sheets leave out), remove what doesn't belong, split a space into zones that
@@ -16,6 +16,7 @@ type Props = {
 };
 const r1 = (n: number) => Math.round(n * 100) / 100;
 const TYPE_LABEL: Record<string, string> = { wc: "WC", bath: "Bathroom", cafe: "Café", majlis: "Majlis", void: "Void (open to below)", other: "Other" };
+const SIDE_LABEL: Record<string, string> = { top: "Top", bottom: "Bottom", left: "Left", right: "Right" };
 const label = (t: string) => TYPE_LABEL[t] ?? t.charAt(0).toUpperCase() + t.slice(1);
 
 export default function RoomList({ plan, order, outline, saved, tops, sel, setSel, onChange, onScale }: Props) {
@@ -39,6 +40,7 @@ export default function RoomList({ plan, order, outline, saved, tops, sel, setSe
     edit(floor, room.id, { r: [r1(x0), r1(x1), r1(y0), r1(y1)] });
   };
   const num = (v: string, min: number) => { const n = Number(v); return Number.isFinite(n) && n >= min ? r1(n) : null; };
+  const setWalls = (floor: string, room: PlanRoom, walls: RoomWalls) => edit(floor, room.id, { walls, enclosed: WALL_SIDES.some((k) => walls[k].on) });
 
   return (
     <div className="ied rooms">
@@ -64,13 +66,52 @@ export default function RoomList({ plan, order, outline, saved, tops, sel, setSe
               return (
                 <li key={r.id} className={on ? "on" : ""}>
                   <button type="button" className="rl-row" onClick={() => { setSel(on ? null : { floor: fk, id: r.id }); setCut(null); }} aria-expanded={on}>
-                    <span>{r.name}</span><small>{label(r.type)}{r.enclosed ? ", walled" : ""} · {r1(r.r[1] - r.r[0])} × {r1(r.r[3] - r.r[2])} m</small>
+                    <span>{r.name}</span><small>{label(r.type)}{r.enclosed ? ", walled" : ", open"} · {r1(r.r[1] - r.r[0])} × {r1(r.r[3] - r.r[2])} m</small>
                   </button>
                   {on && (
                     <div className="rl-edit">
                       <label className="fld"><span>Name</span><input value={r.name} onChange={(e) => edit(fk, r.id, { name: e.target.value })} /></label>
                       <label className="fld"><span>Type</span><select value={r.type} onChange={(e) => edit(fk, r.id, { type: e.target.value, ...(["wc", "bath", "store", "office", "laundry"].includes(e.target.value) ? { enclosed: true } : {}) })}>{ROOM_TYPES.map((t) => <option key={t} value={t}>{label(t)}</option>)}</select></label>
-                      <label className="rl-check"><input type="checkbox" checked={!!r.enclosed} onChange={(e) => edit(fk, r.id, { enclosed: e.target.checked })} /> Walled room with a door (untick for an open zone)</label>
+                      {/* walls side by side: up or not, and as many doors and openings as each needs */}
+                      <div className="rl-walls">
+                        <div className="rl-head"><b>Walls</b>
+                          <span>
+                            <button type="button" className="linkb" onClick={() => setWalls(fk, r, Object.fromEntries(WALL_SIDES.map((k) => [k, { on: true, gaps: wallsOf(r, outline)[k].gaps }])) as RoomWalls)}>All round</button>{" · "}
+                            <button type="button" className="linkb" onClick={() => setWalls(fk, r, Object.fromEntries(WALL_SIDES.map((k) => [k, { on: false, gaps: [] as WallGap[] }])) as unknown as RoomWalls)}>None</button>
+                          </span>
+                        </div>
+                        {WALL_SIDES.map((k) => {
+                          const ws = wallsOf(r, outline), wl = ws[k], len = sideLength(r, k);
+                          const put = (next: RoomWall) => setWalls(fk, r, { ...ws, [k]: next });
+                          const gap = (i: number, p: Partial<WallGap>) => put({ ...wl, gaps: wl.gaps.map((g, j) => (j === i ? { ...g, ...p } : g)) });
+                          const add = (kind: WallGap["kind"]) => {
+                            const w = Math.min(kind === "door" ? 0.9 : 1.2, len), last = wl.gaps.reduce((m, g) => Math.max(m, g.at + g.w), 0);
+                            const at = wl.gaps.length ? Math.min(len - w, last + 0.3) : (len - w) / 2;
+                            put({ on: true, gaps: [...wl.gaps, { at: r1(Math.max(0, at)), w: r1(w), kind }] });
+                          };
+                          return (
+                            <div key={k} className="rl-wall">
+                              <div className="rl-wall-h">
+                                <span>{SIDE_LABEL[k]}, {r1(len)} m</span>
+                                <div className="seg mini" role="group" aria-label={`${SIDE_LABEL[k]} wall`}>
+                                  <button type="button" aria-pressed={wl.on} onClick={() => put({ ...wl, on: true })}>Wall</button>
+                                  <button type="button" aria-pressed={!wl.on} onClick={() => put({ on: false, gaps: [] })}>No wall</button>
+                                </div>
+                              </div>
+                              {wl.on && wl.gaps.map((g, i) => (
+                                <div key={i} className="rl-gap">
+                                  <select value={g.kind} onChange={(e) => gap(i, { kind: e.target.value as WallGap["kind"] })} aria-label="Door or opening"><option value="door">Door</option><option value="opening">Opening</option></select>
+                                  <label className="ied-w"><span>at</span><input key={`a${g.at}`} defaultValue={g.at} onBlur={(e) => { const n = num(e.target.value, 0); if (n != null) gap(i, { at: Math.min(n, r1(len - 0.3)) }); }} inputMode="decimal" aria-label={`From the ${k === "top" || k === "bottom" ? "left" : "top"} end`} /> m</label>
+                                  <label className="ied-w"><span>wide</span><input key={`w${g.w}`} defaultValue={g.w} onBlur={(e) => { const n = num(e.target.value, 0.3); if (n != null) gap(i, { w: Math.min(n, r1(len)) }); }} inputMode="decimal" aria-label="Width" /> m</label>
+                                  <button type="button" className="linkb" onClick={() => put({ ...wl, gaps: wl.gaps.filter((_, j) => j !== i) })} aria-label={`Remove this ${g.kind}`}>Remove</button>
+                                </div>
+                              ))}
+                              {wl.on && <div className="rl-gap-add"><button type="button" className="linkb" onClick={() => add("door")}>Add a door</button><button type="button" className="linkb" onClick={() => add("opening")}>Add an opening</button></div>}
+                            </div>
+                          );
+                        })}
+                        <p className="rl-q">Top and bottom are measured from their left end, left and right from their top end, as on the plan.</p>
+                      </div>
                       <div className="rl-grid">
                         <label className="ied-w"><span>From left</span><input key={`x${r.r[0]}`} defaultValue={r1(r.r[0] - outline[0])} onBlur={(e) => setBox(fk, r, "x", e.target.value)} inputMode="decimal" /> m</label>
                         <label className="ied-w"><span>From top</span><input key={`y${r.r[2]}`} defaultValue={r1(r.r[2] - outline[2])} onBlur={(e) => setBox(fk, r, "y", e.target.value)} inputMode="decimal" /> m</label>
@@ -123,6 +164,7 @@ export default function RoomList({ plan, order, outline, saved, tops, sel, setSe
                         <option value="">Choose later</option>{tops.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
                       <label className="fld"><span>Body</span><select value={c.body} onChange={(e) => editCounter(fk, c.id, { body: e.target.value })}>{COUNTER_BODIES.map((b) => <option key={b} value={b}>{BODY_LABEL[b]}</option>)}</select></label>
                       <p className="rl-q">Worktop {q.top} m² · edges {q.edge} m · body faces {q.body} m²</p>
+                      <button type="button" className="btn sm ghostb" style={{ alignSelf: "flex-start" }} onClick={() => editCounter(fk, c.id, { w: c.d, d: c.w })}>Rotate a quarter turn</button>
                       <button type="button" className="linkb" style={{ color: "var(--wait)" }}
                         onClick={() => { onChange({ ...plan, [fk]: { ...plan[fk], items: (plan[fk].items ?? []).filter((x) => x.id !== c.id) } }); setOpenCounter(null); }}>Remove this counter</button>
                     </div>
@@ -133,7 +175,7 @@ export default function RoomList({ plan, order, outline, saved, tops, sel, setSe
           </ul>
         </div>
       ))}
-      <p>Click a room in the 3D to open it here. Sizes take effect when you leave a box.{saved && <b> {saved}</b>}</p>
+      <p>Click a room in the 3D to open it here, then drag the orange handles on its edges to resize it. Drag a counter to move it. Typed sizes take effect when you leave a box.{saved && <b> {saved}</b>}</p>
     </div>
   );
 }
