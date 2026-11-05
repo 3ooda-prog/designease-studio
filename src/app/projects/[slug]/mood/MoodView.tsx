@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { moodMarkup } from "@/engine/moodMarkup";
 import { ProductCard, ProductDialog, type MarketProduct } from "@/components/ProductView";
 import { closeUpOf, matchesMaterial, MOOD_MATERIAL_NAMES } from "@/lib/moodMaterials";
 import { drawFace } from "@/lib/tileFace";
 
 type Version = { v: number; a: { mats: Record<string, number>; palette: string[] } };
-type Props = { projectId: string; project: { name: string; client: string; phase: number }; phases: { n: string; d: string }[]; versions: unknown[]; products: MarketProduct[] };
+type Props = { projectId: string; project: { name: string; client: string; phase: number; slug: string; interior: boolean }; phases: { n: string; d: string }[]; versions: unknown[]; products: MarketProduct[] };
 
 // The prototype's mood board (a guided brief with the client that becomes the board and the room programme), mounted
 // once and driven by the ported code. Versions are saved to the project; below the board, the marketplace products
@@ -77,6 +78,16 @@ export default function MoodView({ projectId, project, phases, versions, product
           <ProductDialog p={open?.p ?? null} initial={open?.v} onClose={() => setOpen(null)} />
         </section>
       )}
+      {/* the next step in the discovery meeting: from the board to blocks on the plot, before the first 2Ds */}
+      <section className="wrap" style={{ paddingBottom: 64 }} aria-labelledby="mb-next">
+        <div className="mb-next">
+          <div>
+            <h3 id="mb-next">Next: {project.interior ? "zone the space" : "zone the plot"} with the client</h3>
+            <p>{project.interior ? "Lay out zones, rooms and counters in the unit, with a person for scale, so the brief fits the space before the first 2Ds." : "Place the house, majlis, pool and garden on the plot, checked against its zoning class and setbacks. It becomes the starting point for the first 2Ds."}</p>
+          </div>
+          <Link href={`/projects/${project.slug}/zoning`} className="btn">Open zoning</Link>
+        </div>
+      </section>
     </>
   );
 }

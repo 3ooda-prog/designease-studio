@@ -292,7 +292,8 @@ File name: ${name}. List the room finishes on these pages.`)).finishes ?? [];
 
   // rooms from the floor plans: the finishes plan and the 3D model, unless a person or another drawing set made one
   const hasPlan = Object.keys((project.plan ?? {}) as object).length > 0;
-  const built = (!hasPlan || site.planFrom === doc.id) ? buildPlan(floorsRead) : null;
+  // a zoning layout from the discovery meeting is only a starting point: the designer's first drawn plan replaces it
+  const built = (!hasPlan || site.planFrom === doc.id || site.planFrom === "zoning") ? buildPlan(floorsRead) : null;
   if (built) {
     const [x0, x1, y0, y1] = built.box;
     const estimated = !(site.plot && site.plot.length >= 3);

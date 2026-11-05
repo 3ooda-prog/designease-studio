@@ -17,7 +17,7 @@ async function Mood({ params }: { params: PageProps<"/projects/[slug]/mood">["pa
   await connection(); // signed-in data, read per request
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  const { data: project } = await supabase.from("projects").select("id, slug, name, phase, clients(name)").eq("slug", slug).maybeSingle();
+  const { data: project } = await supabase.from("projects").select("id, slug, name, phase, scope, clients(name)").eq("slug", slug).maybeSingle();
   if (!project) notFound();
   const [{ data: boards }, { data: cfg }, { data: products }, { data: profile }] = await Promise.all([
     supabase.from("moodboards").select("version, data").eq("project_id", project.id).order("version"),
@@ -32,8 +32,9 @@ async function Mood({ params }: { params: PageProps<"/projects/[slug]/mood">["pa
       <TopBar studio={studio} email={user?.email}>
         <Link href={`/projects/${project.slug}`} className="linkb">Back to project</Link>
         <span>{project.name}</span>
+        <Link href={`/projects/${project.slug}/zoning`} className="btn sm ghostb">Zoning</Link>
       </TopBar>
-      <MoodView projectId={project.id} project={{ name: project.name, client, phase: project.phase }} phases={(cfg?.value ?? []) as { n: string; d: string }[]}
+      <MoodView projectId={project.id} project={{ name: project.name, client, phase: project.phase, slug: project.slug, interior: project.scope === "interior" }} phases={(cfg?.value ?? []) as { n: string; d: string }[]}
         versions={(boards ?? []).map((b) => b.data)} products={(products ?? []) as unknown as MarketProduct[]} />
     </div>
   );

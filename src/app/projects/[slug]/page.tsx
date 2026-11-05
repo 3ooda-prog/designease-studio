@@ -29,6 +29,7 @@ async function Project({ params }: { params: PageProps<"/projects/[slug]">["para
         <span>{header}</span>
         {p.code && <span className="idchip">Project {p.code}</span>}
         <Link href={`/projects/${p.slug}/mood`} className="btn sm ghostb">Mood board</Link>
+        <Link href={`/projects/${p.slug}/zoning`} className="btn sm ghostb">Zoning</Link>
         <AddDocumentsButton />
         {data.hasPlan && <button type="button" className="btn sm" id="docsBtn">Documents</button>}
       </TopBar>

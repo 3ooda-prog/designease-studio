@@ -750,3 +750,8 @@ p{margin:0}
 .mpins { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
 .mpins .mph { font-size: 13px; color: var(--ink-2); }
 .mai p { font-size: 14px; color: var(--ink); line-height: 1.5; margin: 4px 0 0; }
+
+/* the step after the mood board */
+.mb-next { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; padding: 18px 20px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); }
+.mb-next h3 { font-size: 20px; color: var(--ink); }
+.mb-next p { font-size: 14px; color: var(--ink-2); margin-top: 4px; max-width: 620px; }

@@ -93,6 +93,7 @@ function floorButtons(plan: Record<string, { name?: string; level?: string; room
 // where the finishes plan's rooms came from: checked by the studio, traced from uploaded plans, or the signed set
 function planNote(from?: string) {
   if (from === "hand") return "Rooms as checked by the studio in the room list.";
+  if (from === "zoning") return "Zoning v1, indicative: the blocks agreed in the discovery meeting, a starting point for the first 2Ds.";
   if (from) return "Rooms traced by Claude from the uploaded floor plans.";
   return "Rooms traced from signed drawings A-02 to A-04.";
 }

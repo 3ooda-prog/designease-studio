@@ -1,0 +1,55 @@
+/* Zoning in the discovery meeting: plot plan and 3D on the left, rules, blocks and areas on the right */
+.zn { --z-build: #e6dccb; --z-water: #9cc6dc; --z-green: #b9cfa9; --z-hard: #ddd6ca; --z-zone: color-mix(in srgb, var(--leather) 14%, transparent); --z-counter: #a39480; padding-top: 28px; padding-bottom: 64px; }
+:root[data-theme="dark"] .zn { --z-build: #6b6252; --z-water: #3f6f88; --z-green: #4f6a44; --z-hard: #57524a; --z-counter: #8a7a66; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .zn { --z-build: #6b6252; --z-water: #3f6f88; --z-green: #4f6a44; --z-hard: #57524a; --z-counter: #8a7a66; } }
+.zn-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap; margin-bottom: 20px; }
+.zn-head .kicker { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--leather); margin-bottom: 4px; }
+.zn-head h1 { font-size: clamp(26px, 3vw, 36px); color: var(--ink); }
+.zn-head p { font-size: 14px; color: var(--ink-2); max-width: 680px; margin-top: 6px; }
+.zn-acts { display: flex; gap: 12px; align-items: center; }
+.zn-status { font-size: 12.5px; color: var(--ink-3); }
+.zn-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
+@media (max-width: 960px) { .zn-grid { grid-template-columns: 1fr; } }
+.zn-main, .zn-side { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.zn-card { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.zn-card h2 { font-size: 12px; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-3); font-weight: 600; font-family: inherit; }
+.zn-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.zn-bar > b { font-size: 14px; color: var(--ink); margin-right: auto; font-weight: 600; }
+.zn-bar .btn[aria-pressed="true"] { background: var(--blueprint-soft, var(--sunk)); }
+.zn-road { display: flex; gap: 6px; align-items: center; font-size: 12.5px; color: var(--ink-2); }
+.zn-road select { font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); }
+.zn-plan { width: 100%; height: auto; max-height: 70vh; display: block; touch-action: none; user-select: none; background: var(--sunk); border-radius: 8px; }
+.zn-plot { fill: color-mix(in srgb, var(--surface) 70%, transparent); stroke: var(--ink); stroke-width: calc(.08px * var(--u, 1)); }
+.zn-setb { fill: none; stroke: var(--leather); stroke-width: calc(.06px * var(--u, 1)); stroke-dasharray: calc(.4px * var(--u, 1)) calc(.25px * var(--u, 1)); }
+.zn-roadl { stroke: var(--ink-3); stroke-width: calc(.12px * var(--u, 1)); stroke-dasharray: calc(.8px * var(--u, 1)) calc(.4px * var(--u, 1)); }
+.zn-t { fill: var(--ink-2); font-family: var(--body, inherit); font-size: calc(.42px * var(--u, 1)); pointer-events: none; font-variant-numeric: tabular-nums; }
+.zn-t.sm { font-size: calc(.45px * var(--u, 1)); fill: var(--ink-3); }
+.zn-t.b { fill: var(--ink); font-weight: 600; }
+.zn-b { cursor: grab; }
+.zn-b rect, .zn-b ellipse { stroke: color-mix(in srgb, var(--ink) 45%, transparent); stroke-width: calc(.04px * var(--u, 1)); }
+.zn-b.k-building rect { stroke: var(--ink); stroke-width: calc(.07px * var(--u, 1)); }
+.zn-b.k-note rect { stroke: none; }
+.zn-b.k-zone rect { stroke: var(--leather); stroke-width: calc(.05px * var(--u, 1)); }
+.zn-b.on rect, .zn-b.on ellipse { stroke: var(--blueprint); stroke-width: calc(.1px * var(--u, 1)); }
+.zn-b.bad rect, .zn-b.bad ellipse { stroke: #c0392b; stroke-width: calc(.1px * var(--u, 1)); }
+.zn-h { fill: var(--blueprint); stroke: var(--surface); stroke-width: calc(.05px * var(--u, 1)); cursor: nwse-resize; }
+.zn-warn { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: #b03a2e; }
+:root[data-theme="dark"] .zn-warn { color: #e58b80; }
+.zn-3d { position: relative; height: 380px; border-radius: 8px; overflow: hidden; background: var(--sunk); }
+.zn-3d canvas { display: block; width: 100%; height: 100%; }
+.zn-hint { font-size: 12.5px; color: var(--ink-3); margin: 0; }
+.zn-hint b { color: var(--leather); font-weight: 600; }
+.zn-rule { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; font-size: 13px; margin: 0; }
+.zn-rule dt { color: var(--ink-3); }
+.zn-rule dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
+.zn-rule dd.over { color: #b03a2e; font-weight: 600; }
+.zn-notes { margin: 0; padding-left: 16px; font-size: 12.5px; color: var(--ink-2); display: flex; flex-direction: column; gap: 3px; }
+.zn-tray { display: flex; flex-direction: column; gap: 5px; }
+.zn-tray > span { font-size: 12px; color: var(--ink-3); }
+.zn-tray > div { display: flex; flex-wrap: wrap; gap: 5px; }
+.zn-tray button { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12.5px; padding: 5px 9px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); cursor: grab; }
+.zn-tray button:hover { background: var(--sunk); }
+.zn-tray i { width: 10px; height: 10px; border-radius: 3px; border: 1px solid var(--line-2); }
+.zn-dims { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.zn-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.zn-notesbox { font: inherit; font-size: 13.5px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); resize: vertical; }

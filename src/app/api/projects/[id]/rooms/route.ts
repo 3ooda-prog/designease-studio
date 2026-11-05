@@ -15,7 +15,8 @@ export async function POST(req: Request, ctx: RouteContext<"/api/projects/[id]/r
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return Response.json({ error: "Sign in first." }, { status: 401 });
-  const body = (await req.json()) as { plan: Plan; openings?: Opening[] };
+  const body = (await req.json()) as { plan: Plan; openings?: Opening[]; from?: "zoning" };
+  const zoning = body.from === "zoning";
   const plan: Plan = {};
   for (const [k, f] of Object.entries(body.plan ?? {}).slice(0, 8)) {
     const rooms = (f?.rooms ?? []).slice(0, 80).flatMap((r) => {
@@ -55,9 +56,11 @@ export async function POST(req: Request, ctx: RouteContext<"/api/projects/[id]/r
       .map((o) => ({ id: String(o.id).slice(0, 20), kind: o.kind, wall: o.wall, floor: String(o.floor).slice(0, 8), at: r2(o.at), width: r2(o.width) })),
     source: "hand",
   };
-  site.planFrom = "hand";
+  site.planFrom = zoning ? "zoning" : "hand";
   const { error, count } = await supabase.from("projects").update({ plan, site, model_mode: "Full model" }, { count: "exact" }).eq("id", id);
   if (error || !count) return Response.json({ error: error?.message ?? "You can't change this project." }, { status: 403 });
-  await supabase.from("project_layers").upsert({ project_id: id, layer: "rooms", status: "confirmed", source: "Room list", note: "Rooms checked and edited by the studio.", updated_at: new Date().toISOString() }, { onConflict: "project_id,layer" });
+  await supabase.from("project_layers").upsert(zoning
+    ? { project_id: id, layer: "rooms", status: "estimated", source: "Zoning v1", note: "Indicative blocks from the discovery meeting, to be replaced by the designer's 2Ds.", updated_at: new Date().toISOString() }
+    : { project_id: id, layer: "rooms", status: "confirmed", source: "Room list", note: "Rooms checked and edited by the studio.", updated_at: new Date().toISOString() }, { onConflict: "project_id,layer" });
   return Response.json({ ok: true });
 }
