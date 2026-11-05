@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import Loader from "@/components/Loader";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import TopBar from "@/components/TopBar";
@@ -10,7 +11,7 @@ import ZoningView from "./ZoningView";
 // Zoning in the discovery meeting: blocks on the plot (or the unit), checked against the plot's zoning class, in plan
 // and in 3D. It sits between the mood board and the designer's first 2Ds, and can become the project's starting plan.
 export default function Page({ params }: PageProps<"/projects/[slug]/zoning">) {
-  return <Suspense fallback={<div className="wrap"><p className="empty">Loading…</p></div>}><Zoning params={params} /></Suspense>;
+  return <Suspense fallback={<Loader label="Opening the zoning" />}><Zoning params={params} /></Suspense>;
 }
 
 type Site = { plot?: number[][]; zoning?: { blocks: ZoningBlock[]; road: string }; country?: string; planFrom?: string };

@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import Loader from "@/components/Loader";
 import TopBar from "@/components/TopBar";
 import DashHero from "./DashHero";
 import NewProjectWizard from "./NewProjectWizard";
@@ -12,7 +13,7 @@ function greeting(name: string | null | undefined) {
 }
 
 export default function Page() {
-  return <Suspense fallback={<div className="wrap"><p className="empty">Loading…</p></div>}><StudioDashboard /></Suspense>;
+  return <Suspense fallback={<Loader label="Opening your projects" />}><StudioDashboard /></Suspense>;
 }
 
 async function StudioDashboard() {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Loader from "@/components/Loader";
 import { useLoad } from "@/lib/useLoad";
 import { createClient } from "@/lib/supabase/client";
 import type { PriceStatus } from "@/lib/ingest";
@@ -43,7 +44,7 @@ export default function ProductsPage() {
             <option value="all">All</option><option value="confirmed">Confirmed</option><option value="estimated">Estimated</option><option value="tbc">TBC</option></select></label>
           <span className="prog">{shown.length} of {items?.length ?? 0}</span>
         </div>
-        {items === null ? <p className="empty">Loading…</p> : (
+        {items === null ? <Loader size="inline" /> : (
           <div className="tblwrap"><table className="ptable">
             <thead><tr><th></th><th>Product</th><th>Origin</th><th>Price (BHD)</th><th>Status</th><th>Marketplace</th></tr></thead>
             <tbody>{shown.map((p) => (

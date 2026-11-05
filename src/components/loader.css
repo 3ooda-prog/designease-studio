@@ -1,0 +1,28 @@
+/* The plan that draws itself while a page loads (see Loader.tsx). One cycle is 3 s: plot, walls, tiles, a pause, out. */
+.ldr { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--ink-2); }
+.ldr.page { min-height: min(60vh, 520px); padding: 48px 16px; }
+.ldr.inline { flex-direction: row; justify-content: flex-start; gap: 12px; padding: 14px 0; }
+.ldr svg { width: 132px; height: auto; overflow: visible; }
+.ldr.inline svg { width: 54px; }
+.ldr span { font-size: 14px; letter-spacing: .01em; }
+.ldr.inline span { font-size: 13.5px; }
+
+.ldr path { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; animation: ldr-draw 3s cubic-bezier(.6, .05, .3, 1) infinite; }
+.ldr-plot { stroke: var(--blueprint); stroke-width: 1.2; stroke-dasharray: 1; }
+.ldr path.ldr-walls { stroke: var(--ink); stroke-width: 2.6; animation-name: ldr-walls; }
+.ldr path.ldr-wall { stroke: var(--ink); stroke-width: 2.6; animation-name: ldr-wall; }
+.ldr-tiles rect { fill: var(--leather); opacity: 0; transform-box: fill-box; transform-origin: center; animation: ldr-tile 3s ease-out infinite; }
+
+/* the plot is traced first */
+@keyframes ldr-draw { 0% { stroke-dashoffset: 1; opacity: 1; } 28% { stroke-dashoffset: 0; } 86% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+/* then the outer walls */
+@keyframes ldr-walls { 0%, 18% { stroke-dashoffset: 1; opacity: 1; } 44% { stroke-dashoffset: 0; } 86% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+/* then the wall between the rooms */
+@keyframes ldr-wall { 0%, 38% { stroke-dashoffset: 1; opacity: 1; } 50% { stroke-dashoffset: 0; } 86% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+/* and the tiles go down one after another (each starts later through its own delay) */
+@keyframes ldr-tile { 0% { opacity: 0; transform: scale(.6); } 8% { opacity: .9; transform: scale(1); } 40% { opacity: .9; } 48%, 100% { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ldr path { animation: none !important; stroke-dashoffset: 0; }
+  .ldr-tiles rect { animation: none; opacity: .9; }
+}

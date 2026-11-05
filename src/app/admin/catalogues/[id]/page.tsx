@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Loader from "@/components/Loader";
 import { useLoad } from "@/lib/useLoad";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -105,7 +106,7 @@ export default function ReviewCatalogue() {
     setMsg(r.ok ? `Grouped ${j.before} rows into ${j.after} products.${j.notes?.length ? " Notes: " + j.notes.join(" ") : ""}` : `Couldn't group: ${j.error}`);
   }
 
-  if (!cat) return <p className="empty">Loading…</p>;
+  if (!cat) return <Loader size="inline" />;
   return (
     <>
       <div className="adm-h">

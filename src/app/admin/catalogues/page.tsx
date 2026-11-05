@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Loader from "@/components/Loader";
 import { useLoad } from "@/lib/useLoad";
 import PdfReader from "./PdfReader";
 import type { CatalogueMeta } from "@/lib/cataloguePrompt";
@@ -172,7 +173,7 @@ export default function CataloguesPage() {
 
         <div className="sb-card">
           <h3>Uploaded</h3>
-          {cats === null ? <p className="empty">Loading…</p> : cats.length === 0 ? <p className="empty">No catalogues yet.</p> : (
+          {cats === null ? <Loader size="inline" /> : cats.length === 0 ? <p className="empty">No catalogues yet.</p> : (
             <div className="tblwrap"><table className="ptable" style={{ minWidth: 0 }}>
               <thead><tr><th>Catalogue</th><th>Products</th><th>Status</th><th></th></tr></thead>
               <tbody>{cats.map((c) => (

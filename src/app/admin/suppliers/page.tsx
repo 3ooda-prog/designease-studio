@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Loader from "@/components/Loader";
 import { useLoad } from "@/lib/useLoad";
 import { createClient } from "@/lib/supabase/client";
 
@@ -45,7 +46,7 @@ export default function SuppliersPage() {
             <label className="fld full"><span>Email</span><input name="email" type="email" /></label>
             <div className="full"><button className="btn sm">Add supplier</button></div>
           </form>
-          {sup === null ? <p className="empty">Loading…</p> : sup.length === 0 ? <p className="empty">No suppliers yet.</p> : (
+          {sup === null ? <Loader size="inline" /> : sup.length === 0 ? <p className="empty">No suppliers yet.</p> : (
             <div className="tblwrap" style={{ marginTop: 16 }}><table className="ptable" style={{ minWidth: 0 }}>
               <thead><tr><th>Supplier</th><th>Catalogues</th><th>Products</th><th>Portal</th></tr></thead>
               <tbody>{sup.map((s) => (
@@ -69,7 +70,7 @@ export default function SuppliersPage() {
             <label className="fld full"><span>Website</span><input name="website" type="url" placeholder="https://" /></label>
             <div className="full"><button className="btn sm">Add manufacturer</button></div>
           </form>
-          {mk === null ? <p className="empty">Loading…</p> : mk.length === 0 ? <p className="empty">No manufacturers yet.</p> : (
+          {mk === null ? <Loader size="inline" /> : mk.length === 0 ? <p className="empty">No manufacturers yet.</p> : (
             <div className="tblwrap" style={{ marginTop: 16 }}><table className="ptable" style={{ minWidth: 0 }}>
               <thead><tr><th>Manufacturer</th><th>Country</th><th>Catalogues</th></tr></thead>
               <tbody>{mk.map((m) => (

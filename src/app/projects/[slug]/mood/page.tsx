@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import Loader from "@/components/Loader";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import TopBar from "@/components/TopBar";
@@ -9,7 +10,7 @@ import type { MarketProduct } from "@/components/ProductView";
 import MoodView from "./MoodView";
 
 export default function Page({ params }: PageProps<"/projects/[slug]/mood">) {
-  return <Suspense fallback={<div className="wrap"><p className="empty">Loading…</p></div>}><Mood params={params} /></Suspense>;
+  return <Suspense fallback={<Loader label="Opening the mood board" />}><Mood params={params} /></Suspense>;
 }
 
 async function Mood({ params }: { params: PageProps<"/projects/[slug]/mood">["params"] }) {

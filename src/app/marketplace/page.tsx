@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import Loader from "@/components/Loader";
 import TopBar from "@/components/TopBar";
 import { createClient } from "@/lib/supabase/server";
 import type { MarketProduct } from "@/components/ProductView";
@@ -7,7 +8,7 @@ import { PRODUCT_FIELDS } from "@/lib/products";
 import MarketGrid from "./MarketGrid";
 
 export default function Page() {
-  return <Suspense fallback={<div className="wrap"><p className="empty">Loading…</p></div>}><Market /></Suspense>;
+  return <Suspense fallback={<Loader label="Opening the marketplace" />}><Market /></Suspense>;
 }
 
 async function Market() {

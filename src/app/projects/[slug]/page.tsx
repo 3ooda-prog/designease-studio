@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import Loader from "@/components/Loader";
 import { notFound } from "next/navigation";
 import TopBar from "@/components/TopBar";
 import { loadProject } from "@/lib/project";
@@ -12,7 +13,7 @@ import ViewSwitch from "@/components/ViewSwitch";
 import InteriorView from "@/components/InteriorView";
 
 export default function Page({ params }: PageProps<"/projects/[slug]">) {
-  return <Suspense fallback={<div className="wrap"><p className="empty">Loading…</p></div>}><Project params={params} /></Suspense>;
+  return <Suspense fallback={<Loader label="Opening the project" />}><Project params={params} /></Suspense>;
 }
 
 async function Project({ params }: { params: PageProps<"/projects/[slug]">["params"] }) {

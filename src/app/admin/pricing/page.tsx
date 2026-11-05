@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Loader from "@/components/Loader";
 import { useLoad } from "@/lib/useLoad";
 import { createClient } from "@/lib/supabase/client";
 
@@ -58,7 +59,7 @@ export default function PricingPage() {
         </form>
         <div className="sb-card">
           <h3>Bands</h3>
-          {rows === null ? <p className="empty">Loading…</p> : rows.length === 0 ? <p className="empty">No bands yet.</p> : (
+          {rows === null ? <Loader size="inline" /> : rows.length === 0 ? <p className="empty">No bands yet.</p> : (
             <div className="tblwrap"><table className="ptable" style={{ minWidth: 0 }}>
               <thead><tr><th>Material and origin</th><th>BHD per unit</th><th>Applied</th></tr></thead>
               <tbody>{rows.map((m) => (

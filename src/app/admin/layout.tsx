@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import Loader from "@/components/Loader";
 import { redirect } from "next/navigation";
 import TopBar from "@/components/TopBar";
 import AdminNav from "./AdminNav";
@@ -28,7 +29,7 @@ async function AdminGate({ children }: { children: React.ReactNode }) {
 
 export default function AdminLayout({ children }: LayoutProps<"/admin">) {
   return (
-    <Suspense fallback={<div className="wrap adm"><p className="empty">Loading…</p></div>}>
+    <Suspense fallback={<div className="wrap adm"><Loader label="Opening the admin" /></div>}>
       <AdminGate>{children}</AdminGate>
     </Suspense>
   );
