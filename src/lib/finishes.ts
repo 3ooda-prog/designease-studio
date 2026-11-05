@@ -43,6 +43,38 @@ export const earlierNote = (prior: Finish[] = []) => {
   return lines.length ? `\n\nNamed on earlier pages of this document (use these names when a page shows the same material unlabelled):\n${[...new Set(lines)].join("\n")}` : "";
 };
 
+// The marketplace products Claude is shown while reading a document: this project's own and chosen products and
+// a varied starter set, never the whole marketplace (thousands of lines). Finishes it can't match are looked up
+// afterwards by code or exact name (see findInMarket).
+export async function marketShortlist(supabase: SupabaseClient, projectId: string): Promise<Market[]> {
+  const F = "id, serial_id, name, brand, material_type, colour_family, size_options, uses, category, variants";
+  const [{ data: sels }, { data: own }, { data: starter }] = await Promise.all([
+    supabase.from("selections").select("value, surface").eq("project_id", projectId),
+    supabase.from("products").select(F).eq("project_id", projectId),
+    supabase.rpc("starter_products", { lim: 150 }).select(F),
+  ]);
+  const chosen = [...new Set((sels ?? []).filter((s: { value: string | null; surface: string }) => s.surface !== "paint" && s.value && !s.value.startsWith("#")).map((s: { value: string }) => s.value.split("~")[0]))];
+  const { data: picked } = chosen.length ? await supabase.from("products").select(F).in("serial_id", chosen) : { data: [] };
+  return [...new Map([...((own ?? []) as Market[]), ...((picked ?? []) as Market[]), ...((starter ?? []) as unknown as Market[])].map((p) => [p.id, p])).values()];
+}
+
+// A finish Claude couldn't match to the shortlist: the marketplace is searched for its printed code, then for its
+// exact name. Only a single, unambiguous hit counts; anything else stays a project-only product to specify.
+async function findInMarket(supabase: SupabaseClient, f: Finish, use: string | undefined) {
+  const one = async (q: string, exact?: (name: string) => boolean) => {
+    if (q.trim().length < 3) return null;
+    const { data } = await supabase.rpc("search_products", { q, use_: use ?? null, lim: 5 }).select("id, serial_id, name, variants, uses");
+    const hits = ((data ?? []) as { id: string; serial_id: string; name: string; variants: { key: string; colour: string }[] | null; uses: string[] }[]).filter((p) => !exact || exact(p.name));
+    return hits.length === 1 ? hits[0] : null;
+  };
+  const code = f.code.replace(/^#/, "").trim();
+  const hit = (code ? await one(code) : null) ?? (f.item ? await one(f.item, (n) => n.trim().toLowerCase() === f.item.trim().toLowerCase()) : null);
+  if (!hit) return null;
+  // the colour, when the product has several and the document names one
+  const v = (hit.variants ?? []).find((x) => f.colour && x.colour.toLowerCase() === f.colour.trim().toLowerCase());
+  return { id: hit.id, value: v ? `${hit.serial_id}~${v.key}` : hit.serial_id, uses: hit.uses ?? [] };
+}
+
 export function finishesContext(plan: Plan, market: Market[]) {
   const rooms = Object.entries(plan).flatMap(([f, fl]) => (fl.rooms ?? []).map((r) => `${f}-${r.id}|${r.name}|${r.type}|${fl.name ?? f}|${r.group ?? ""}|${r.r.join(",")}`));
   const prods = market.filter((p) => p.category !== "paint").flatMap((p) => {
@@ -124,7 +156,13 @@ export async function applyFinishes(supabase: SupabaseClient, projectId: string,
   const out: ApplyResult = { applied: [], kept: [], notOnPlan: [], specs: [] };
   if (!zones.size || !finishes.length) return { ...out, notOnPlan: finishes };
 
-  const { data: market } = await supabase.from("products").select("id, serial_id, variants, project_id, uses").or(`is_published.eq.true,project_id.eq.${projectId}`);
+  // only the products this document can touch: those Claude named, and the project's own spec products
+  const named_ = [...new Set(finishes.map((f) => f.marketplace?.split("~")[0]).filter((s): s is string => !!s))];
+  const [{ data: own }, { data: refd }] = await Promise.all([
+    supabase.from("products").select("id, serial_id, variants, project_id, uses").eq("project_id", projectId),
+    named_.length ? supabase.from("products").select("id, serial_id, variants, project_id, uses").in("serial_id", named_) : Promise.resolve({ data: [] }),
+  ]);
+  const market = [...(own ?? []), ...(refd ?? [])];
   const idOf = new Map<string, string>(), usesOf = new Map<string, string[]>();
   (market ?? []).forEach((p: { id: string; serial_id: string; variants: { key: string }[] | null; uses: string[] }) => {
     idOf.set(p.serial_id, p.id); usesOf.set(p.serial_id, p.uses ?? []);
@@ -148,10 +186,13 @@ export async function applyFinishes(supabase: SupabaseClient, projectId: string,
     const open = targets.filter((z) => !rows.some((r) => r.zone_id === z && r.surface === surface));
     if (!open.length) { out.notOnPlan.push(f); continue; } // none, or a second finish on a surface already set (a shower wall)
     let value: string | null = null, productId: string | null = null, spec = false, label = f.item;
+    let found: Awaited<ReturnType<typeof findInMarket>> = null;
     if (surface === "paint") {
       value = hexOk(f.hex);
     } else if (f.marketplace && idOf.has(f.marketplace)) {
       value = f.marketplace; productId = idOf.get(f.marketplace)!;
+    } else if (named(f) && (found = await findInMarket(supabase, f, USE_OF[surface]))) {
+      value = found.value; productId = found.id;
     } else {
       const p = specProduct(f, surface, projectId, doc.id, doc.title);
       // one product can serve several surfaces (the same porcelain on a bath's floor and walls)

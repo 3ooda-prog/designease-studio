@@ -148,7 +148,7 @@ export async function cropPictures(pdf: Pdf, wanted: Picture[], faceIds: Set<num
 }
 
 // Base colour from the mid-tones; vein from whichever extreme sits furthest from it (the skill's method).
-function sampleColours(c: HTMLCanvasElement) {
+export function sampleColours(c: HTMLCanvasElement | ImageBitmap) {
   const s = document.createElement("canvas"); s.width = s.height = 96;
   s.getContext("2d")!.drawImage(c, 0, 0, 96, 96);
   const d = s.getContext("2d")!.getImageData(0, 0, 96, 96).data;

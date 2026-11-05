@@ -62,9 +62,9 @@ layoutFill();winOn('resize',layoutFill);
 /* ================= finishes ================= */
 const OUTDOOR=new Set(['terrace','balcony','pool','garden','parking']),CIRC=new Set(['lobby','entry']),WET=new Set(['bath','wc','laundry','kitchen','kitchen2']);
 const VEIN=['None','Light','Medium','Heavy'];
-const TILES={};CAT.forEach(([id,name,mat,color,origin,finish,thick,size,tw,th,rate,kind,base,vein,veinCol,uses,anti,ps,img,sample,sampleTiles])=>{
+const TILES={};const addTiles=rows=>rows.forEach(([id,name,mat,color,origin,finish,thick,size,tw,th,rate,kind,base,vein,veinCol,uses,anti,ps,img,sample,sampleTiles])=>{
   TILES[id]={id,name,mat,color,origin,finish,thick,size:/\d/.test(size)?size+' cm':size,tw,th,area:+(tw*th).toFixed(4),rate,kind,base,vein,veinCol,uses,anti:!!anti,ps,img:img&&D.images?D.images[img]||null:null,sampleImg:sample&&sampleTiles&&D.images?D.images[sample]||null:null,sampleTiles:sampleTiles||null,
-    rough:{Polished:.18,Glossy:.15,Honed:.45,Matte:.7,Textured:.9}[finish]};});
+    rough:{Polished:.18,Glossy:.15,Honed:.45,Matte:.7,Textured:.9}[finish]};});addTiles(CAT);
 const COLORS={White:'#F2F0EB',Beige:'#D8C6A6',Grey:'#9A9A96',Black:'#262626',Brown:'#7A5338',Green:'#8CA289',Blue:'#22406A'};
 const FLT={color:null,mat:null,finish:null,vein:null,origin:null,thick:null,maxPrice:null,anti:false,sort:'price',adv:false,all:false};
 // wall-tile surfaces: baths and WCs full height, kitchens a backsplash along their counters, laundry half height on its long wall
@@ -459,7 +459,13 @@ document.getElementById('floors').addEventListener('click',e=>{const b=e.target.
 document.getElementById('zones').addEventListener('click',e=>{const b=e.target.closest('[data-z]');if(b){sel.zone=b.dataset.z;sel.surf='floor';renderAll();}});
 document.getElementById('surfaces').addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(b){sel.surf=b.dataset.s;renderAll();}});
 /* ---- catalogue: colour and material up front, the rest under advanced filters ---- */
-function eligible(z,t){return Object.values(TILES).filter(T=>T.uses.includes(t)&&(!(t==='floor'&&OUTDOOR.has(z.type))||T.uses.includes('outdoor')));}
+let MQ='',MQIDS=null,MQBUSY=false;
+function runSearch(){const q=((document.getElementById('mkq')||{}).value||'').trim();if(!q){MQ='';MQIDS=null;renderAll();return;}
+  MQ=q;MQBUSY=true;renderAll();const t=sel.surf==='floor'?'floor':sel.surf==='wall'?'wall':'clad';
+  Promise.resolve(H.searchTiles(q,t)).then(r=>{if(!alive)return;Object.assign(D.images||(D.images={}),r.images||{});addTiles(r.rows||[]);MQIDS=new Set((r.rows||[]).map(x=>x[0]));MQBUSY=false;FLT.all=false;renderAll();})
+    .catch(()=>{if(!alive)return;MQIDS=new Set();MQBUSY=false;renderAll();});}
+const searchHTML=()=>H.searchTiles?`<div class="frow"><span class="fl">Search ${D.marketTotal>Object.keys(TILES).length?`all ${D.marketTotal.toLocaleString('en-US')} marketplace products`:'the marketplace'}</span><div class="msearch"><input type="search" id="mkq" value="${esc(MQ)}" placeholder="Name, colour, supplier or code" aria-label="Search the marketplace"><button type="button" class="chip2" data-act="search">${MQBUSY?'Searching…':'Search'}</button>${MQIDS?'<button type="button" class="clear" data-act="unsearch">Clear search</button>':''}</div>${MQIDS&&!MQBUSY?`<span class="fl">${MQIDS.size?`${MQIDS.size} found for “${esc(MQ)}”`:`Nothing found for “${esc(MQ)}”`}</span>`:''}</div>`:'';
+function eligible(z,t){return Object.values(TILES).filter(T=>(!MQIDS||MQIDS.has(T.id))&&T.uses.includes(t)&&(!(t==='floor'&&OUTDOOR.has(z.type))||T.uses.includes('outdoor')));}
 function filtered(list){let L=list.filter(T=>(!FLT.color||T.color===FLT.color)&&(!FLT.mat||T.mat===FLT.mat)&&(!FLT.finish||T.finish===FLT.finish)&&(FLT.vein===null||T.vein===FLT.vein)&&(!FLT.origin||T.origin===FLT.origin)&&(!FLT.thick||T.thick===FLT.thick)&&(!FLT.maxPrice||T.rate<=FLT.maxPrice)&&(!FLT.anti||T.anti));
   const s={price:(a,b)=>a.rate-b.rate,'price-desc':(a,b)=>b.rate-a.rate,name:(a,b)=>a.name.localeCompare(b.name)}[FLT.sort];return L.sort(s);}
 const uniq=a=>[...new Set(a)];
@@ -471,7 +477,7 @@ function marketHTML(z,t,cur){
   const any=advN||FLT.color||FLT.mat;
   const colors=uniq(base.map(T=>T.color)),mats=uniq(base.map(T=>T.mat));
   const shown=FLT.all?list:list.slice(0,6);
-  let h=`<div class="mk"><div class="frow"><span class="fl">Colour</span><div class="colors">${colors.map(c=>`<button type="button" class="cdot" data-f="color" data-v="${c}" aria-pressed="${FLT.color===c}" title="${c}" style="background:${COLORS[c]}"><span class="sr">${c}</span></button>`).join('')}</div></div>
+  let h=`<div class="mk">${searchHTML()}<div class="frow"><span class="fl">Colour</span><div class="colors">${colors.map(c=>`<button type="button" class="cdot" data-f="color" data-v="${c}" aria-pressed="${FLT.color===c}" title="${c}" style="background:${COLORS[c]}"><span class="sr">${c}</span></button>`).join('')}</div></div>
     <div class="frow"><span class="fl">Material</span><div class="chips">${mats.map(mt=>chip('mat',mt,mt,FLT.mat===mt)).join('')}</div></div>
     <div class="mrow"><button type="button" class="advbtn" data-act="adv" aria-expanded="${FLT.adv}">${FLT.adv?'Hide':'Show'} advanced filters${advN?` (${advN} on)`:''}</button>${any?'<button type="button" class="clear" data-act="clear">Clear filters</button>':''}</div>`;
   if(FLT.adv){const opt=(k,vals,lab=v=>v)=>vals.map(v=>chip(k,v,lab(v),FLT[k]===v)).join('');
@@ -497,7 +503,7 @@ function readPhoto(f){photoErr=false;const rd=new FileReader();rd.onerror=()=>{p
   const hex='#'+[r,g,b].map(v=>Math.round(v/n).toString(16).padStart(2,'0')).join('').toUpperCase();
   const t=document.createElement('canvas'),k=Math.min(1,160/Math.max(img.width,img.height));t.width=Math.round(img.width*k);t.height=Math.round(img.height*k);t.getContext('2d').drawImage(img,0,0,t.width,t.height);
   PHOTO={url:t.toDataURL('image/jpeg',.85),hex};setPaint(hex);};img.src=rd.result;};rd.readAsDataURL(f);}
-document.getElementById('market').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+document.getElementById('market').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='mkq'){e.preventDefault();runSearch();}});document.getElementById('market').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.act==='search'){runSearch();return;}if(b.dataset.act==='unsearch'){MQ='';MQIDS=null;FLT.all=false;renderAll();return;}
   if(b.dataset.hex){setPaint(b.dataset.hex);return;}
   if(b.dataset.side){choices[sel.zone+':featSide']=b.dataset.side;renderAll();return;}
   if(b.dataset.k){choices[sel.zone+':'+sel.surf]=b.dataset.k;renderAll();return;}

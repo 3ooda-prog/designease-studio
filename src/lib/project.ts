@@ -10,7 +10,7 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&
 const bd = (n: number) => "BD " + Math.round(n).toLocaleString("en-US");
 
 type Room = { r: [number, number, number, number] };
-type Product = {
+export type Product = {
   id: string; serial_id: string; name: string; category: string; material_type: string | null; colour_family: string | null; country_of_origin: string | null;
   origin: string | null; finish: string[]; thickness_mm: number[]; size_options: string[]; price: number | null; price_status: string; uses: string[];
   anti_slip: boolean; images: string[] | null; variants: unknown[] | null; render: { kind?: string; base?: string; vein?: number; veinCol?: string; tw?: number; th?: number; hex?: string };
@@ -20,7 +20,7 @@ type Product = {
 // [id,name,mat,color,origin,finish,thick,size,tw,th,rate,kind,base,vein,veinCol,uses,anti,priceStatus,face,sample,sampleTiles]
 // face/sample are picture URLs; a "url#HEX" face means another colour's photo recoloured to HEX.
 // A product with colour variants becomes one row per variant, so each colour can be chosen on the plan.
-function catRows(p: Product) {
+export function catRows(p: Product) {
   const r = p.render ?? {};
   const fin = p.finish?.[0] === "Matt" ? "Matte" : p.finish?.[0];
   const row = (id: string, name: string, hex: string | null, face: string | null, sample: string | null, tiles: [number, number] | null) =>
@@ -69,17 +69,29 @@ export async function loadProject(slug: string) {
     .eq("slug", slug).maybeSingle();
   if (!project) return null;
 
-  const [{ data: cfg }, { data: docs }, { data: products }, { data: sels }, { data: miles }, { data: profile }] = await Promise.all([
+  const [{ data: cfg }, { data: docs }, { data: sels }, { data: miles }, { data: profile }, starter, own, paints, { count: marketTotal }] = await Promise.all([
     supabase.from("app_config").select("key, value").in("key", ["stages", "phases"]),
     supabase.from("documents").select("id, phase, title, ref, src, meta, facts, has_sheets, action, status, need_key, storage_path, read_at, read_error").eq("project_id", project.id).order("created_at"),
-    // the marketplace, plus the products this project's design pack specified that are still being sourced
-    supabase.from("products").select("id, serial_id, name, category, material_type, colour_family, country_of_origin, origin, finish, thickness_mm, size_options, price, price_status, uses, anti_slip, images, variants, render").or(`is_published.eq.true,project_id.eq.${project.id}`).order("serial_id"),
     supabase.from("selections").select("zone_id, surface, value").eq("project_id", project.id),
     supabase.from("milestones").select("stage, name, amount_bhd, status, note").eq("project_id", project.id).order("stage"),
     supabase.from("profiles").select("full_name, role, studios(name)").eq("id", user!.id).maybeSingle(),
+    // the marketplace can hold thousands of products: the plan gets a varied starter set and searches the rest
+    supabase.rpc("starter_products", { lim: STARTER }).select(CAT_FIELDS),
+    // products this project's design pack specified that are still being sourced
+    supabase.from("products").select(CAT_FIELDS).eq("project_id", project.id),
+    supabase.from("products").select(CAT_FIELDS).eq("is_published", true).eq("category", "paint"),
+    supabase.from("products").select("id", { count: "exact", head: true }).eq("is_published", true).neq("category", "paint"),
   ]);
-  return buildProjectData({ user, project, cfg, docs, products, sels, miles, profile } as unknown as Rows);
+  // every product already chosen somewhere in this project, wherever it sits in the marketplace
+  const chosen = [...new Set((sels ?? []).filter((s) => s.surface !== "paint" && s.value && !s.value.startsWith("#")).map((s) => String(s.value).split("~")[0]))];
+  const picked = chosen.length ? (await supabase.from("products").select(CAT_FIELDS).in("serial_id", chosen)).data ?? [] : [];
+  const byId = new Map([...((starter.data ?? []) as unknown as Product[]), ...(own.data ?? []), ...(paints.data ?? []), ...picked].map((p) => [(p as { id: string }).id, p]));
+  const products = [...byId.values()];
+  return buildProjectData({ user, project, cfg, docs, products, sels, miles, profile, marketTotal: marketTotal ?? products.length } as unknown as Rows);
 }
+
+const STARTER = 150;
+export const CAT_FIELDS = "id, serial_id, name, category, material_type, colour_family, country_of_origin, origin, finish, thickness_mm, size_options, price, price_status, uses, anti_slip, images, variants, render";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // One button per storey of this project, lowest first, named as drawn ("Ground", "Mezzanine"); none for one storey.
@@ -104,9 +116,9 @@ function materialName(m: string | null) {
   return m;
 }
 
-type Rows = { user: { email?: string } | null; project: any; cfg: any[] | null; docs: any[] | null; products: any[] | null; sels: any[] | null; miles: any[] | null; profile: any };
+type Rows = { user: { email?: string } | null; project: any; cfg: any[] | null; docs: any[] | null; products: any[] | null; sels: any[] | null; miles: any[] | null; profile: any; marketTotal?: number };
 
-export async function buildProjectData({ user, project, cfg, docs, products, sels, miles, profile }: Rows) {
+export async function buildProjectData({ user, project, cfg, docs, products, sels, miles, profile, marketTotal }: Rows) {
   const config = Object.fromEntries((cfg ?? []).map((r: any) => [r.key, r.value]));
   const all = (products ?? []) as Product[];
   const paints = all.filter((p) => p.category === "paint" && p.render?.hex).map((p) => [p.name, p.render.hex!]);
@@ -146,7 +158,7 @@ export async function buildProjectData({ user, project, cfg, docs, products, sel
     studio: (profile?.studios as unknown as { name: string } | null)?.name ?? "DesignEase",
     stages: config.stages ?? [], phases: config.phases ?? [],
     engine: {
-      stages: config.stages ?? [], phases: config.phases ?? [], paints, cat, plan, planCenter, weekLine, sheets, choices,
+      stages: config.stages ?? [], phases: config.phases ?? [], paints, cat, plan, planCenter, weekLine, sheets, choices, marketTotal: marketTotal ?? cat.length,
       waste: Number(project.waste ?? 0.1),
       site: { ...(project.site as object), name: project.name, stageNow: project.stage_now, phase: project.phase },
       docs: (docs ?? []).filter((d) => project.is_sample || d.status !== "example").map((d) => ({ p: d.phase, t: d.title, ref: d.ref ?? "", src: d.src ?? (d.status === "have" ? "upload" : "pending"), meta: d.meta ?? undefined, facts: d.facts ?? undefined, sheets: d.has_sheets || undefined, action: d.action ?? undefined, status: d.status, id: d.storage_path ? d.id : undefined, url: d.storage_path ? `/api/documents/${d.id}` : undefined })),

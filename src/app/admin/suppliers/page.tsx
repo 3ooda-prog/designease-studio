@@ -5,7 +5,7 @@ import Loader from "@/components/Loader";
 import { useLoad } from "@/lib/useLoad";
 import { createClient } from "@/lib/supabase/client";
 
-type Supplier = { id: string; name: string; country: string | null; contact_name: string | null; email: string | null; phone: string | null; account_user_id: string | null; product_suppliers: { count: number }[]; catalogue_suppliers: { count: number }[] };
+type Supplier = { id: string; name: string; country: string | null; contact_name: string | null; email: string | null; phone: string | null; website: string | null; notes: string | null; account_user_id: string | null; product_suppliers: { count: number }[]; catalogue_suppliers: { count: number }[] };
 type Maker = { id: string; name: string; country: string | null; website: string | null; catalogues: { count: number }[] };
 
 export default function SuppliersPage() {
@@ -14,7 +14,7 @@ export default function SuppliersPage() {
 
   const [data, load] = useLoad(async () => {
     const [s, m] = await Promise.all([
-      supabase.from("suppliers").select("id, name, country, contact_name, email, phone, account_user_id, product_suppliers(count), catalogue_suppliers(count)").order("name"),
+      supabase.from("suppliers").select("id, name, country, contact_name, email, phone, website, notes, account_user_id, product_suppliers(count), catalogue_suppliers(count)").order("name"),
       supabase.from("manufacturers").select("id, name, country, website, catalogues(count)").order("name"),
     ]);
     return { sup: (s.data ?? []) as unknown as Supplier[], mk: (m.data ?? []) as unknown as Maker[] };
@@ -43,7 +43,9 @@ export default function SuppliersPage() {
             <label className="fld"><span>Country</span><input name="country" defaultValue="Bahrain" /></label>
             <label className="fld"><span>Contact person</span><input name="contact_name" /></label>
             <label className="fld"><span>Phone</span><input name="phone" inputMode="tel" /></label>
-            <label className="fld full"><span>Email</span><input name="email" type="email" /></label>
+            <label className="fld"><span>Email</span><input name="email" type="email" /></label>
+            <label className="fld"><span>Website</span><input name="website" type="url" placeholder="https://" /></label>
+            <label className="fld full"><span>Notes</span><input name="notes" placeholder="e.g. showroom location, brands carried" /></label>
             <div className="full"><button className="btn sm">Add supplier</button></div>
           </form>
           {sup === null ? <Loader size="inline" /> : sup.length === 0 ? <p className="empty">No suppliers yet.</p> : (
@@ -51,7 +53,9 @@ export default function SuppliersPage() {
               <thead><tr><th>Supplier</th><th>Catalogues</th><th>Products</th><th>Portal</th></tr></thead>
               <tbody>{sup.map((s) => (
                 <tr key={s.id}>
-                  <td><b>{s.name}</b><small>{[s.contact_name, s.phone, s.email, s.country].filter(Boolean).join(" · ")}</small></td>
+                  <td><b>{s.name}</b><small>{[s.contact_name, s.phone, s.email, s.country].filter(Boolean).join(" · ")}</small>
+                    {s.website && <small style={{ display: "block" }}><a className="linkb" href={s.website} target="_blank" rel="noreferrer">{s.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</a></small>}
+                    {s.notes && <small style={{ display: "block", marginTop: 2 }}>{s.notes}</small>}</td>
                   <td>{s.catalogue_suppliers[0]?.count ?? 0}</td>
                   <td>{s.product_suppliers[0]?.count ?? 0}</td>
                   <td><small>{s.account_user_id ? "Has an account" : "Not invited yet"}</small></td>

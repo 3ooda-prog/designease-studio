@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { choosePages } from "@/lib/pagePick";
 import { massing, ROOM_TYPES } from "@/lib/rooms";
 import { onWall, newId, type InteriorSetup, type Opening, type OpeningKind } from "@/lib/openings";
-import { applyFinishes, earlierNote, finishesContext, mergeFinishes, FINISH_DOCS, FINISHES_SYSTEM, FINISHES_SCHEMA, type ApplyResult, type Finish } from "@/lib/finishes";
+import { applyFinishes, earlierNote, finishesContext, marketShortlist, mergeFinishes, FINISH_DOCS, FINISHES_SYSTEM, FINISHES_SCHEMA, type ApplyResult, type Finish } from "@/lib/finishes";
 
 // Reads one uploaded project document with Claude: what it is, which phase it belongs to, its key facts, and any
 // project details it settles (parcel, zone, plot area and outline, levels, rooms...). Facts only fill fields that are
@@ -165,7 +165,7 @@ export async function readDocument(supabase: SupabaseClient, documentId: string,
   // the plan's rooms and the marketplace, so finishes in a design pack can be placed on the finishes plan
   const [{ data: planRow }, { data: market }] = await Promise.all([
     supabase.from("projects").select("plan, unit, scope").eq("id", doc.project_id).single(),
-    supabase.from("products").select("id, serial_id, name, brand, material_type, colour_family, size_options, uses, category, variants").eq("is_published", true).order("serial_id"),
+    marketShortlist(supabase, doc.project_id).then((data) => ({ data })),
   ]);
   const roomsNote = finishesContext((planRow?.plan ?? {}) as Parameters<typeof finishesContext>[0], (market ?? []) as Parameters<typeof finishesContext>[1]);
   const client = new Anthropic();

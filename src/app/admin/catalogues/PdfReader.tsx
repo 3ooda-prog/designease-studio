@@ -4,6 +4,8 @@ import { useState } from "react";
 import Papa from "papaparse";
 import JSZip from "jszip";
 import { createClient } from "@/lib/supabase/client";
+import { checkCovers, cropBlob, usableBox } from "@/lib/coverCheck";
+import { allRows } from "@/lib/allRows";
 import type { PageInfo, Picture } from "@/lib/pdfCatalogue";
 import type { CatalogueMeta, FoundProduct } from "@/lib/cataloguePrompt";
 
@@ -110,9 +112,38 @@ export default function PdfReader({ onUse, endpoint = "/api/catalogue/parse" }: 
       setStep("Cutting product images at full resolution…");
       const crops = await lib.cropPictures(pdf, wanted, new Set(faceIds), (d, t) => setStep(`Cutting images: page ${d} of ${t}…`));
 
+      // every colour's cover must be the tile itself: Claude checks each chosen close-up, staged shots are cut
+      // down to the clean surface, and scenes or wrong pictures stop being covers
+      const cands = new Map<number, string>();
+      found.forEach((p) => p.variants.forEach((v) => [v.face, v.sample].forEach((x) => { if (x > 0 && crops.has(x) && !cands.has(x)) cands.set(x, `${p.name} ${v.colour}`); })));
+      const { verdicts, failed } = await checkCovers([...cands].map(([x, name]) => ({ key: String(x), name, blob: crops.get(x)!.blob })),
+        (d, t) => setStep(`Claude is checking the tile close-ups: ${d} of ${t}…`));
+      let cropped = 0, rejected = 0;
+      for (const [k, v] of verdicts) {
+        const x = Number(k), c = crops.get(x)!;
+        if (v.kind === "crop" && usableBox(v.box)) {
+          const blob = await cropBlob(c.blob, v.box), bm = await createImageBitmap(blob);
+          crops.set(x, { blob, w: bm.width, h: bm.height, colours: lib.sampleColours(bm) }); bm.close(); cropped++;
+        }
+        found.forEach((p) => p.variants.forEach((fv) => {
+          const several = v.tiles_across * v.tiles_down > 1;
+          if (v.kind === "reject" || (v.kind === "crop" && !usableBox(v.box))) {
+            if (fv.face === x) fv.face = -1;
+            if (fv.sample === x) fv.sample = -1;
+            if (!/^wrong product/i.test(v.reason) && /room|scene|pool|interior|perspective/i.test(v.reason) && !fv.rooms.includes(x) && cands.get(x)?.startsWith(p.name)) fv.rooms.push(x);
+          } else if (fv.face === x && several && fv.sample < 0) {
+            fv.face = -1; fv.sample = x; fv.sample_tiles_across = v.tiles_across; fv.sample_tiles_down = v.tiles_down;
+          }
+        }));
+        if (v.kind === "reject" || (v.kind === "crop" && !usableBox(v.box))) rejected++;
+      }
+      if (cropped || rejected) notes.push(`Cover check: ${cropped} close-up${cropped === 1 ? "" : "s"} cut down to the tile surface; ${rejected} picture${rejected === 1 ? " was" : "s were"} not a tile close-up and no longer lead${rejected === 1 ? "s" : ""} a card.`);
+      if (failed) notes.push(`${failed} close-ups couldn't be checked by Claude; look at their covers on the review page.`);
+
       // serial IDs continue from the last TIL number already in the marketplace
-      const { data: serials } = await createClient().from("products").select("serial_id").like("serial_id", "TIL-%");
-      const last = Math.max(26, ...(serials ?? []).map((s) => Number(s.serial_id.slice(4)) || 0));
+      const sb = createClient();
+      const serials = await allRows((a, b) => sb.from("products").select("serial_id").like("serial_id", "TIL-%").order("serial_id").range(a, b));
+      const last = serials.reduce((m, s) => Math.max(m, Number(s.serial_id.slice(4)) || 0), 26);
       const { rows, files, columns, prefix } = lib.buildRows(found, { ...meta, firstSerial: last + 1, crops });
       const year = meta.year || String(new Date().getFullYear());
       const csvText = Papa.unparse({ fields: [...columns], data: rows.map((r) => columns.map((c) => r[c] ?? "")) });

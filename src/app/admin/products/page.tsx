@@ -8,8 +8,10 @@ import type { PriceStatus } from "@/lib/ingest";
 import { PRODUCT_FIELDS } from "@/lib/products";
 import { colours, isCloseUp, primaryImage } from "@/lib/variants";
 import { ProductDialog, type MarketProduct } from "@/components/ProductView";
+import { allRows } from "@/lib/allRows";
+import { fixCovers, type CoverChange } from "@/lib/fixCovers";
 
-type P = MarketProduct & { is_published: boolean; catalogues: { title: string } | null };
+type P = MarketProduct & { is_published: boolean; cover_checked_at: string | null; cover_note: string | null; catalogues: { title: string } | null };
 
 export default function ProductsPage() {
   const supabase = createClient();
@@ -18,10 +20,28 @@ export default function ProductsPage() {
   const [ps, setPs] = useState("all");
   const [open, setOpen] = useState<P | null>(null);
 
-  const [items, , setItems] = useLoad(async () => {
-    const { data } = await supabase.from("products").select(`${PRODUCT_FIELDS}, catalogues(title)`).order("serial_id");
-    return (data ?? []) as unknown as P[];
-  });
+  const [items, load, setItems] = useLoad(async () =>
+    (await allRows((a, b) => supabase.from("products").select(`${PRODUCT_FIELDS}, cover_checked_at, cover_note, catalogues(title)`).order("serial_id").range(a, b))) as unknown as P[]);
+  const [coverMsg, setCoverMsg] = useState("");
+  const [changes, setChanges] = useState<CoverChange[] | null>(null);
+
+  // Claude checks the covers of published products that haven't been checked yet (or all of them on request)
+  const [pending, setPending] = useState<P[] | null>(null);
+  const toCheck = (all: boolean) => (items ?? []).filter((p) => p.is_published && (all || !p.cover_checked_at) && (p.images.length || p.variants.some((v) => v.face || v.sample)));
+  function ask(all: boolean) {
+    const list = toCheck(all);
+    setCoverMsg(list.length ? "" : "Every published product's cover has been checked.");
+    setPending(list.length ? list : null);
+  }
+  async function checkAll(list: P[]) {
+    setPending(null); setChanges(null);
+    try {
+      const r = await fixCovers(supabase, list, setCoverMsg);
+      setChanges(r.changes);
+      setCoverMsg(`Checked ${r.checked} product${r.checked === 1 ? "" : "s"}; ${r.changes.length} changed.${r.failed ? ` ${r.failed} pictures couldn't be checked (${r.lastError}); run it again later.` : ""}`);
+      load();
+    } catch (e) { setCoverMsg(`The cover check stopped: ${e instanceof Error ? e.message : e}`); }
+  }
 
   const shown = useMemo(() => (items ?? []).filter((p) =>
     (cat === "all" || p.category === cat) && (ps === "all" || p.price_status === ps) &&
@@ -43,7 +63,18 @@ export default function ProductsPage() {
           <label className="fld"><span>Price</span><select value={ps} onChange={(e) => setPs(e.target.value)}>
             <option value="all">All</option><option value="confirmed">Confirmed</option><option value="estimated">Estimated</option><option value="tbc">TBC</option></select></label>
           <span className="prog">{shown.length} of {items?.length ?? 0}</span>
+          <button type="button" className="btn sm ghostb" onClick={() => ask(false)} disabled={!items}>Check covers</button>
+          <button type="button" className="linkb" onClick={() => ask(true)} disabled={!items}>Re-check all</button>
         </div>
+        {pending && (
+          <div className="note adm-bar" style={{ marginBottom: 12 }}>
+            <span>Claude will check the covers of {pending.length} published product{pending.length > 1 ? "s" : ""}: staged shots are cropped to the tile, and scenes stop leading the card.</span>
+            <button type="button" className="btn sm" onClick={() => checkAll(pending)}>Start</button>
+            <button type="button" className="linkb" onClick={() => setPending(null)}>Cancel</button>
+          </div>
+        )}
+        {coverMsg && <p className="auth-msg" role="status">{coverMsg}</p>}
+        {changes && changes.length > 0 && <ul className="iss" style={{ color: "var(--ink-2)", marginBottom: 12 }}>{changes.map((c) => <li key={c.serial_id}><b>{c.serial_id} {c.name}</b>: {c.note}</li>)}</ul>}
         {items === null ? <Loader size="inline" /> : (
           <div className="tblwrap"><table className="ptable">
             <thead><tr><th></th><th>Product</th><th>Origin</th><th>Price (BHD)</th><th>Status</th><th>Marketplace</th></tr></thead>
@@ -53,6 +84,7 @@ export default function ProductsPage() {
                 <td>
                   <button type="button" className="linkb" style={{ fontWeight: 600, textAlign: "left" }} onClick={() => setOpen(p)}>{p.name}</button>
                   <small>{p.serial_id} · {[p.material_type, p.brand, p.catalogues?.title].filter(Boolean).join(" · ") || p.category}</small>
+                  {p.cover_note && <small style={{ display: "block" }} title={p.cover_checked_at ? `Checked ${new Date(p.cover_checked_at).toLocaleDateString()}` : undefined}>Cover: {p.cover_note}</small>}
                   {p.variants.length > 0 && <span className="swrow">{colours(p.variants).slice(0, 10).map((v) => <span key={v.key} title={v.colour} className={`sw${v.face || v.sample ? "" : " approx"}`} style={{ background: v.hex ?? "var(--sunk)" }} />)}<small>{p.variants.length} colours and styles</small></span>}
                 </td>
                 <td>{p.country_of_origin ?? p.origin}</td>

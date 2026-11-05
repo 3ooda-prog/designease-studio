@@ -97,6 +97,21 @@ $p = Swap $p ', ${i.c.n.toLocaleString(''en-US'')} ${unitOf(i.c.T)===''m²''?''m
 # floors come from the project's plan: a storey of only stairs still opens, and the instruction box knows mezzanines
 $p = Swap $p "const first=Object.values(ZONES).find(z=>z.floor===curFloor&&!['stair','lobby','entry'].includes(z.type));" "const first=Object.values(ZONES).find(z=>z.floor===curFloor&&!['stair','lobby','entry'].includes(z.type))??Object.values(ZONES).find(z=>z.floor===curFloor);"
 $p = Swap $p "const FLW=[[/\b(ground|downstairs)\b/,'G']," "const FLW=[[/\b(mezz?anine|mezz)\b/,'M'],[/\b(ground|downstairs)\b/,'G'],"
+# a large marketplace: the page brings this project's products and a starter set; the picker searches the rest
+# through H.searchTiles, and found tiles join the catalogue (their photos load only then)
+$p = Swap $p 'const TILES={};CAT.forEach(([id,' 'const TILES={};const addTiles=rows=>rows.forEach(([id,'
+$p = Swap $p 'rough:{Polished:.18,Glossy:.15,Honed:.45,Matte:.7,Textured:.9}[finish]};});' 'rough:{Polished:.18,Glossy:.15,Honed:.45,Matte:.7,Textured:.9}[finish]};});addTiles(CAT);'
+$p = Swap $p 'function eligible(z,t){return Object.values(TILES).filter(T=>T.uses.includes(t)' @'
+let MQ='',MQIDS=null,MQBUSY=false;
+function runSearch(){const q=((document.getElementById('mkq')||{}).value||'').trim();if(!q){MQ='';MQIDS=null;renderAll();return;}
+  MQ=q;MQBUSY=true;renderAll();const t=sel.surf==='floor'?'floor':sel.surf==='wall'?'wall':'clad';
+  Promise.resolve(H.searchTiles(q,t)).then(r=>{if(!alive)return;Object.assign(D.images||(D.images={}),r.images||{});addTiles(r.rows||[]);MQIDS=new Set((r.rows||[]).map(x=>x[0]));MQBUSY=false;FLT.all=false;renderAll();})
+    .catch(()=>{if(!alive)return;MQIDS=new Set();MQBUSY=false;renderAll();});}
+const searchHTML=()=>H.searchTiles?`<div class="frow"><span class="fl">Search ${D.marketTotal>Object.keys(TILES).length?`all ${D.marketTotal.toLocaleString('en-US')} marketplace products`:'the marketplace'}</span><div class="msearch"><input type="search" id="mkq" value="${esc(MQ)}" placeholder="Name, colour, supplier or code" aria-label="Search the marketplace"><button type="button" class="chip2" data-act="search">${MQBUSY?'Searching…':'Search'}</button>${MQIDS?'<button type="button" class="clear" data-act="unsearch">Clear search</button>':''}</div>${MQIDS&&!MQBUSY?`<span class="fl">${MQIDS.size?`${MQIDS.size} found for “${esc(MQ)}”`:`Nothing found for “${esc(MQ)}”`}</span>`:''}</div>`:'';
+function eligible(z,t){return Object.values(TILES).filter(T=>(!MQIDS||MQIDS.has(T.id))&&T.uses.includes(t)
+'@
+$p = Swap $p 'let h=`<div class="mk"><div class="frow"><span class="fl">Colour</span>' 'let h=`<div class="mk">${searchHTML()}<div class="frow"><span class="fl">Colour</span>'
+$p = Swap $p "document.getElementById('market').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;" "document.getElementById('market').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='mkq'){e.preventDefault();runSearch();}});document.getElementById('market').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.act==='search'){runSearch();return;}if(b.dataset.act==='unsearch'){MQ='';MQIDS=null;FLT.all=false;renderAll();return;}"
 $p = [regex]::Replace($p, '(?<![.\w])addEventListener\(', 'winOn(')
 $p = $p.Replace('document.addEventListener(', 'docOn(')
 # the prototype indents nothing; keep its lines as they are inside the mount function

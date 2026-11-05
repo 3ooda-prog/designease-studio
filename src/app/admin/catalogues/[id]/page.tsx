@@ -7,12 +7,16 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import type { Mapped, PriceStatus } from "@/lib/ingest";
+import { isCloseUp } from "@/lib/variants";
 
 type Row = { id: string; row_index: number; mapped: Mapped; issues: string[]; status: "pending" | "approved" | "rejected" | "published"; product_id: string | null };
 type Cat = { id: string; title: string; brand: string | null; collection: string | null; year: number | null; status: string; row_count: number; manufacturers: { name: string } | null };
 type Named = { id: string; name: string };
 
-const blocking = (r: Row) => !r.mapped.serial_id || !r.mapped.name;
+// a product goes to the marketplace only with a name, a serial and at least one picture of its own
+const blocking = (r: Row) => !r.mapped.serial_id || !r.mapped.name || !(r.mapped.images.length || (r.mapped.variants ?? []).some((v) => v.face || v.sample));
+// the picture that will lead the card: a colour's own close-up or laid sample, else a close-up named image
+const coverOf = (m: Mapped) => (m.variants ?? []).map((v) => v.face ?? v.sample).find(Boolean) ?? m.images.find(isCloseUp) ?? null;
 const PRICE_LABEL: Record<PriceStatus, string> = { confirmed: "Confirmed", estimated: "Estimated", tbc: "TBC" };
 
 export default function ReviewCatalogue() {
@@ -22,9 +26,19 @@ export default function ReviewCatalogue() {
   const [msg, setMsg] = useState("");
 
   const [data, load, setData] = useLoad(async () => {
+    // the database hands back at most 1,000 rows per request, so a large catalogue is read in pages
+    const allRows = async () => {
+      const out: Row[] = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase.from("ingest_rows").select("id, row_index, mapped, issues, status, product_id").eq("catalogue_id", id).order("row_index").range(from, from + 999);
+        if (error) throw error;
+        out.push(...((data ?? []) as Row[]));
+        if (!data || data.length < 1000) return { data: out };
+      }
+    };
     const [c, r, s, l] = await Promise.all([
       supabase.from("catalogues").select("id, title, brand, collection, year, status, row_count, manufacturers(name)").eq("id", id).single(),
-      supabase.from("ingest_rows").select("id, row_index, mapped, issues, status, product_id").eq("catalogue_id", id).order("row_index"),
+      allRows(),
       supabase.from("suppliers").select("id, name").order("name"),
       supabase.from("catalogue_suppliers").select("supplier_id").eq("catalogue_id", id),
     ]);
@@ -57,7 +71,7 @@ export default function ReviewCatalogue() {
   async function approveClean() {
     const ids = rows.filter((r) => r.status === "pending" && !blocking(r)).map((r) => r.id);
     if (!ids.length) return;
-    await supabase.from("ingest_rows").update({ status: "approved" }).in("id", ids);
+    for (let i = 0; i < ids.length; i += 200) await supabase.from("ingest_rows").update({ status: "approved" }).in("id", ids.slice(i, i + 200));
     setRows((rs) => rs.map((r) => (ids.includes(r.id) ? { ...r, status: "approved" } : r)));
   }
 
@@ -70,9 +84,10 @@ export default function ReviewCatalogue() {
       for (const [i, r] of ready.entries()) {
         setBusy(`Publishing ${i + 1} of ${ready.length}…`);
         const m = r.mapped;
-        const { supplier_name, ...fields } = m;
+        const { supplier_name, cover_checked, ...fields } = m;
         const { data: p, error } = await supabase.from("products").upsert({
           ...fields, catalogue_id: id, images: m.images.map(imgUrl), is_published: true, updated_at: new Date().toISOString(),
+          ...(cover_checked ? { cover_checked_at: new Date().toISOString(), cover_note: r.issues.find((i) => /cover|close-up/i.test(i)) ?? "cover is the tile" } : {}),
           series: m.name, format: m.size_options[0] ?? null,
           variants: (m.variants ?? []).map((v) => ({ ...v, face: v.face && imgUrl(v.face), sample: v.sample && imgUrl(v.sample), rooms: v.rooms.map(imgUrl) })),
         }, { onConflict: "serial_id" }).select("id").single();
@@ -142,7 +157,7 @@ export default function ReviewCatalogue() {
             const m = r.mapped, locked = r.status === "published";
             return (
               <tr key={r.id}>
-                <td>{m.images[0] ? <img className="thumb" src={imgUrl(m.images[0])} alt="" loading="lazy" /> : <span className="thumb" />}</td>
+                <td>{(() => { const c = coverOf(m); return c ? <img className="thumb" src={imgUrl(c)} alt="" loading="lazy" /> : <span className="thumb" title={m.images.length ? "No tile close-up; the marketplace draws one" : "No pictures; can't be published"} style={{ outline: "1px dashed var(--line)" }} />; })()}</td>
                 <td><b>{m.name || "Unnamed"}</b><small>{m.serial_id} · {m.brand ?? "No brand"}</small>
                   {(m.variants ?? []).length > 0 && <span className="swrow" title={(m.variants ?? []).map((v) => `${v.colour}${/^plain$/i.test(v.style) ? "" : ` ${v.style}`}`).join(", ")}>
                     {[...new Map((m.variants ?? []).map((v) => [v.colour, v])).values()].map((v) => <span key={v.key} className={`sw${v.face || v.sample ? "" : " approx"}`} style={{ background: v.hex ?? "var(--sunk)" }} />)}

@@ -19,6 +19,31 @@ export default function ProjectView({ projectId, engine, markup, productIds }: P
   useEffect(() => {
     const supabase = createClient();
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
+    // tiles found by search join these, so choosing one still saves its product
+    const ids: Record<string, string> = { ...productIds };
+
+    // catalogue surface photos become the tile faces in the plan; a "url#HEX" face is another colour's photo,
+    // recoloured here to that colour
+    const photosFor = async (rows: unknown[][]) => {
+      const keys = rows.flatMap((row) => [row[18], row[19]] as (string | null)[]).filter((u): u is string => !!u);
+      const [{ preloadImages }, { tintImage }] = await Promise.all([import("@/engine/realism.js"), import("@/lib/variants")]);
+      const loaded = await (preloadImages([...new Set(keys.map((k) => k.split("#")[0]))]) as Promise<Record<string, HTMLImageElement>>);
+      const images: Record<string, CanvasImageSource> = { ...loaded };
+      keys.filter((k) => k.includes("#")).forEach((k) => {
+        const [url, hex] = k.split("#"), img = loaded[url];
+        if (img) { try { images[k] = tintImage(img, `#${hex}`); } catch { images[k] = img; } }
+      });
+      return images;
+    };
+
+    // the plan holds a starter set; the rest of the marketplace is searched, and only matches load their photos
+    const searchTiles = async (q: string, use: string) => {
+      const r = await fetch(`/api/products/search?q=${encodeURIComponent(q)}&use=${encodeURIComponent(use)}`);
+      if (!r.ok) throw new Error(`Search failed (${r.status})`);
+      const j = (await r.json()) as { rows: unknown[][]; productIds: Record<string, string> };
+      Object.assign(ids, j.productIds);
+      return { rows: j.rows, images: await photosFor(j.rows) };
+    };
 
     // choice keys look like "G-living:floor"; the colour picker fires many times a second, so each key is debounced
     const saveChoice = (key: string, value: string | null) => {
@@ -30,7 +55,7 @@ export default function ProjectView({ projectId, engine, markup, productIds }: P
         } else {
           await supabase.from("selections").upsert({
             project_id: projectId, zone_id, surface, value,
-            product_id: productIds[value] ?? null, paint_hex: surface === "paint" ? value : null,
+            product_id: ids[value] ?? null, paint_hex: surface === "paint" ? value : null,
             feat_side: surface === "featSide" ? value : null, source: "hand", source_doc: null, updated_at: new Date().toISOString(),
           }, { onConflict: "project_id,zone_id,surface" });
         }
@@ -46,19 +71,12 @@ export default function ProjectView({ projectId, engine, markup, productIds }: P
         return !error;
       },
       claude: null, // the instruction box falls back to its built-in parser until the Claude API is connected
+      searchTiles,
     };
 
     let mounted: { destroy(): void } | null = null, cancelled = false;
-    // catalogue surface photos become the tile faces in the plan, so they load before it builds
-    // a "url#HEX" face is another colour's photo, recoloured here to that colour
-    const keys = ((engine.cat as unknown[][]) ?? []).flatMap((row) => [row[18], row[19]] as (string | null)[]).filter((u): u is string => !!u);
-    const photos = [...new Set(keys.map((k) => k.split("#")[0]))];
-    Promise.all([import("@/engine/project.js"), import("@/engine/realism.js").then((m) => m.preloadImages(photos) as Promise<Record<string, HTMLImageElement>>), import("@/lib/variants")]).then(([{ mountProject }, loaded, { tintImage }]) => {
-      const images: Record<string, CanvasImageSource> = { ...loaded };
-      keys.filter((k) => k.includes("#")).forEach((k) => {
-        const [url, hex] = k.split("#"), img = loaded[url];
-        if (img) { try { images[k] = tintImage(img, `#${hex}`); } catch { images[k] = img; } }
-      });
+    // the starter set's photos load before the plan builds
+    Promise.all([import("@/engine/project.js"), photosFor((engine.cat as unknown[][]) ?? [])]).then(([{ mountProject }, images]) => {
       if (!cancelled && host.current) mounted = mountProject({ ...engine, images }, hooks);
     });
     return () => { cancelled = true; mounted?.destroy(); timers.forEach(clearTimeout); };

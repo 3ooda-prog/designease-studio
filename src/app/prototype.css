@@ -222,6 +222,9 @@ p{margin:0}
 .chip2:hover{border-color:var(--ink-3)}
 .chip2[aria-pressed="true"]{background:var(--ink);color:var(--on-ink);border-color:var(--ink)}
 .mrow{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.msearch{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.msearch input{flex:1 1 160px;min-width:0;font:inherit;font-size:13.5px;color:var(--ink);background:var(--surface);border:1px solid var(--line-2);border-radius:6px;padding:6px 9px}
+.msearch input:focus-visible{outline:2px solid var(--blueprint);outline-offset:1px}
 .advbtn{all:unset;cursor:pointer;font-size:13px;color:var(--blueprint);font-weight:500}
 .advbtn:focus-visible{outline:2px solid var(--blueprint);outline-offset:2px}
 .adv{display:flex;flex-direction:column;gap:12px;padding:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px}

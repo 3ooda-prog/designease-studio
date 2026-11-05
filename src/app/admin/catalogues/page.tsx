@@ -10,7 +10,9 @@ import { useRouter } from "next/navigation";
 import Papa from "papaparse";
 import JSZip from "jszip";
 import { createClient } from "@/lib/supabase/client";
-import { checkColumns, mapRow, type MatrixRow } from "@/lib/ingest";
+import { checkColumns, mapRow, type Mapped, type MatrixRow } from "@/lib/ingest";
+import { checkCovers, cropBlob, usableBox, type Candidate, type Checked } from "@/lib/coverCheck";
+import { isCloseUp } from "@/lib/variants";
 
 type Cat = { id: string; title: string; brand: string | null; collection: string | null; year: number | null; status: string; row_count: number; created_at: string; manufacturers: { name: string } | null };
 type Named = { id: string; name: string };
@@ -18,6 +20,51 @@ type Named = { id: string; name: string };
 const size = (f: File) => (f.size > 1048576 ? `${(f.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(f.size / 1024))} KB`);
 const CATEGORIES = ["tile", "stone", "timber", "paint", "cladding", "sanitary", "other"];
 const MIME: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp" };
+const chunks = <T,>(a: T[], n: number) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
+const accepted = (x: Checked | undefined) => !!x && x.kind !== "reject" && !(x.kind === "crop" && !usableBox(x.box));
+const several = (x: Checked) => x.tiles_across * x.tiles_down > 1;
+const SCENE = /room|scene|pool|interior|perspective|furniture/i;
+const WRONG = /^wrong product/i;
+
+// The name a checked cover is stored under: a close-up name, so the marketplace knows it is the tile itself.
+function coverName(file: string, x: Checked) {
+  const dot = file.lastIndexOf("."), stem = dot > 0 ? file.slice(0, dot) : file, ext = dot > 0 ? file.slice(dot) : ".jpg";
+  return `${stem}-cover-${several(x) ? "sample" : "face"}${x.kind === "crop" ? ".jpg" : ext}`;
+}
+
+// Applies Claude's cover verdicts to a row: covers that pass (cropped where needed) lead each colour, laid grids
+// become samples, and scenes or wrong pictures stop being covers. Each change is written to the row's checks.
+function applyCovers(m: Mapped, issues: string[], verdicts: Map<string, Checked>) {
+  const coverFor = (k: string) => { const x = verdicts.get(k)!; return x.kind === "crop" || !isCloseUp(k) ? coverName(k, x) : k; };
+  const cut: string[] = [], bad: string[] = [], dropped = new Set<string>(), wrong = new Set<string>(), added: string[] = [];
+  m.variants = m.variants.map((v) => {
+    const n = { ...v, rooms: [...v.rooms] };
+    for (const slot of ["face", "sample"] as const) {
+      const k = v[slot], x = k ? verdicts.get(k) : undefined;
+      if (!k || !x) continue;
+      if (!accepted(x)) { bad.push(x.reason); dropped.add(k); n[slot] = null; if (WRONG.test(x.reason)) wrong.add(k); else if (SCENE.test(x.reason) && !n.rooms.includes(k)) n.rooms.push(k); continue; }
+      const nk = coverFor(k); if (nk !== k) added.push(nk); if (x.kind === "crop") cut.push(x.reason);
+      if (slot === "face" && several(x) && !n.sample) { n.face = null; n.sample = nk; n.sample_tiles = [x.tiles_across, x.tiles_down]; }
+      else n[slot] = nk;
+    }
+    return n;
+  });
+  // no colour has a picture of its own: the product's first picture becomes the cover if it shows the tile
+  if (!m.variants.some((v) => v.face || v.sample)) {
+    const k = m.images.find((i) => verdicts.has(i)), x = k ? verdicts.get(k) : undefined;
+    if (k && x && accepted(x)) {
+      const nk = coverFor(k); if (nk !== k) added.push(nk); if (x.kind === "crop") cut.push(x.reason);
+      if (m.variants[0]) m.variants[0] = several(x) ? { ...m.variants[0], sample: nk, sample_tiles: [x.tiles_across, x.tiles_down] } : { ...m.variants[0], face: nk };
+    } else if (k && x) { bad.push(x.reason); if (isCloseUp(k)) dropped.add(k); if (WRONG.test(x.reason)) wrong.add(k); }
+  }
+  // a picture of another product is taken off this one altogether; a scene stays as an extra photo
+  m.variants = m.variants.map((v) => ({ ...v, rooms: v.rooms.filter((r) => !wrong.has(r)) }));
+  m.images = [...new Set([...added, ...m.images.filter((i) => !wrong.has(i) && !(dropped.has(i) && isCloseUp(i)))])];
+  m.cover_checked = true;
+  if (cut.length) issues.push(`Cover cut down to the tile surface (${[...new Set(cut)].join(", ")})`);
+  if (bad.length) issues.push(`${bad.length} picture${bad.length > 1 ? "s were" : " was"} not a tile close-up (${[...new Set(bad)].join(", ")}); not used as a cover`);
+  if (!m.variants.some((v) => v.face || v.sample) && !m.images.some(isCloseUp)) issues.push("No tile close-up: the card shows a drawn tile until one is added");
+}
 
 export default function CataloguesPage() {
   const supabase = createClient();
@@ -56,6 +103,15 @@ export default function CataloguesPage() {
   });
   const cats = data?.cats ?? null, suppliers = data?.suppliers ?? [], makers = data?.makers ?? [];
 
+  // a profile typed in the form is reused when one of that name already exists (any letter case)
+  async function findOrAdd(table: "suppliers" | "manufacturers", rec: { name: string; country: string | null; website: string | null }) {
+    const { data: have } = await supabase.from(table).select("id").ilike("name", rec.name.replace(/[%_]/g, "\\$&")).limit(1);
+    if (have?.[0]) return have[0].id as string;
+    const { data, error } = await supabase.from(table).insert(rec).select("id").single();
+    if (error) throw error;
+    return data.id as string;
+  }
+
   async function upload(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setErr(""); setBusy(true);
@@ -81,8 +137,7 @@ export default function CataloguesPage() {
       let manufacturer_id = (f.get("maker") as string) || null;
       const newMaker = (f.get("newMaker") as string)?.trim();
       if (!manufacturer_id && newMaker) {
-        const { data, error } = await supabase.from("manufacturers").insert({ name: newMaker, country: (f.get("makerCountry") as string) || null }).select("id").single();
-        if (error) throw error; manufacturer_id = data.id;
+        manufacturer_id = await findOrAdd("manufacturers", { name: newMaker, country: (f.get("makerCountry") as string) || null, website: (f.get("makerWebsite") as string) || null });
       }
 
       const { data: { user } } = await supabase.auth.getUser();
@@ -97,26 +152,56 @@ export default function CataloguesPage() {
       await supabase.storage.from("catalogues").upload(`${cat.id}/${csv.name}`, csv, { upsert: true });
       if (zipFile?.size) await supabase.storage.from("catalogues").upload(`${cat.id}/${zipFile.name}`, zipFile, { upsert: true });
 
-      if (zip) {
-        let i = 0;
-        for (const name of zipNames) {
-          i++; setProg(`Uploading images ${i} of ${zipNames.size}…`);
-          const entry = zip.file(new RegExp(`(^|/)${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))[0];
-          const blob = await entry.async("blob");
-          await supabase.storage.from("product-images").upload(`${cat.id}/${name}`, blob, { upsert: true, contentType: MIME[name.split(".").pop()!.toLowerCase()] });
+      setProg("Checking each row…");
+      const serials = rows.map((r) => r["Serial ID"]).filter(Boolean);
+      const [{ data: matrix }, existing] = await Promise.all([
+        supabase.from("price_matrix").select("category, material_type, origin_country, tier, typical_bhd, active"),
+        Promise.all(chunks(serials, 300).map((c) => supabase.from("products").select("serial_id, name").in("serial_id", c))).then((rs) => rs.flatMap((r) => r.data ?? [])),
+      ]);
+      const mappedRows = rows.map((raw) => ({ raw, ...mapRow(raw, zip ? zipNames : null, (matrix ?? []) as MatrixRow[]) }));
+
+      // covers: each colour's close-up (or, with none, the product's first picture) is checked by Claude before upload
+      const entryOf = (name: string) => zip!.file(new RegExp(`(^|/)${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))[0];
+      const verdicts = new Map<string, Checked>(), extra = new Map<string, Blob>();
+      if (zip && f.get("checkCovers")) {
+        const want = new Map<string, string>();
+        for (const { mapped: m } of mappedRows) {
+          const own = m.variants.flatMap((v) => [v.face, v.sample]).filter((x): x is string => !!x && zipNames.has(x));
+          const named = m.images.filter((x) => isCloseUp(x) && zipNames.has(x));
+          (own.length ? own : named.length ? named : m.images.filter((x) => zipNames.has(x)).slice(0, 1)).forEach((x) => { if (!want.has(x)) want.set(x, m.name); });
         }
+        const cands: Candidate[] = [];
+        for (const [key, name] of want) cands.push({ key, name, blob: await entryOf(key).async("blob") });
+        const { verdicts: v, failed } = await checkCovers(cands, (d, t) => setProg(`Claude is checking the tile covers: ${d} of ${t}…`));
+        v.forEach((x, k) => verdicts.set(k, x));
+        for (const [k, x] of verdicts) {
+          // a cover is stored under a close-up name, cropped first when Claude found a clean area inside a staged shot
+          if (x.kind === "reject" || (x.kind === "crop" && !usableBox(x.box))) continue;
+          if (x.kind === "crop" || !isCloseUp(k)) {
+            const src = cands.find((c) => c.key === k)!.blob;
+            extra.set(coverName(k, x), x.kind === "crop" ? await cropBlob(src, x.box) : src);
+          }
+        }
+        if (failed) setProg(`${failed} covers couldn't be checked; they are marked on the review page.`);
       }
 
-      setProg("Checking each row…");
-      const [{ data: matrix }, { data: existing }] = await Promise.all([
-        supabase.from("price_matrix").select("category, material_type, origin_country, tier, typical_bhd, active"),
-        supabase.from("products").select("serial_id, name").in("serial_id", rows.map((r) => r["Serial ID"]).filter(Boolean)),
-      ]);
-      const taken = new Map((existing ?? []).map((p) => [p.serial_id, p.name]));
+      if (zip) {
+        const names = [...zipNames];
+        let i = 0;
+        const put = async (name: string, blob: Blob) => {
+          const { error } = await supabase.storage.from("product-images").upload(`${cat.id}/${name}`, blob, { upsert: true, contentType: MIME[name.split(".").pop()!.toLowerCase()] });
+          if (error) throw new Error(`Couldn't upload ${name}: ${error.message}`);
+        };
+        const total = names.length + extra.size;
+        const work = [...names.map((n) => async () => put(n, await entryOf(n).async("blob"))), ...[...extra].map(([n, b]) => () => put(n, b))];
+        for (const batch of chunks(work, 6)) { await Promise.all(batch.map((w) => w())); i += batch.length; setProg(`Uploading images ${i} of ${total}…`); }
+      }
+
+      const taken = new Map(existing.map((p) => [p.serial_id, p.name]));
       const known = new Set(suppliers.map((s) => s.name.toLowerCase()));
       const seen = new Set<string>();
-      const staged = rows.map((raw, row_index) => {
-        const { mapped, issues } = mapRow(raw, zip ? zipNames : null, (matrix ?? []) as MatrixRow[]);
+      const staged = mappedRows.map(({ raw, mapped, issues }, row_index) => {
+        if (verdicts.size) applyCovers(mapped, issues, verdicts);
         if (taken.has(mapped.serial_id)) issues.push(`Serial ID already used by "${taken.get(mapped.serial_id)}"; publishing updates it`);
         if (seen.has(mapped.serial_id)) issues.push("Serial ID repeated in this CSV");
         seen.add(mapped.serial_id);
@@ -124,9 +209,20 @@ export default function CataloguesPage() {
         if (!zip && mapped.images.length) issues.push("No image zip uploaded");
         return { catalogue_id: cat.id, row_index, raw, mapped, issues };
       });
-      const { error: re } = await supabase.from("ingest_rows").insert(staged);
-      if (re) throw re;
-      if (picked.length) await supabase.from("catalogue_suppliers").insert(picked.map((supplier_id) => ({ catalogue_id: cat.id, supplier_id })));
+      let saved = 0;
+      for (const c of chunks(staged, 250)) {
+        const { error: re } = await supabase.from("ingest_rows").insert(c);
+        if (re) throw re;
+        setProg(`Saving rows for review: ${saved += c.length} of ${staged.length}…`);
+      }
+
+      // the supplier named in the CSV (or typed as new) is linked along with the ones ticked
+      const sup = new Set(picked);
+      const newSup = (f.get("newSupplier") as string)?.trim();
+      if (newSup) {
+        sup.add(await findOrAdd("suppliers", { name: newSup, country: (f.get("supplierCountry") as string) || null, website: (f.get("supplierWebsite") as string) || null }));
+      }
+      if (sup.size) await supabase.from("catalogue_suppliers").insert([...sup].map((supplier_id) => ({ catalogue_id: cat.id, supplier_id })));
 
       router.push(`/admin/catalogues/${cat.id}`);
     } catch (e) {
@@ -153,16 +249,21 @@ export default function CataloguesPage() {
             <label className="fld"><span>Manufacturer</span><select name="maker" defaultValue=""><option value="">New or not listed</option>{makers.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
             <label className="fld"><span>New manufacturer name</span><input name="newMaker" placeholder="Leave blank if picked" /></label>
             <label className="fld"><span>Manufacturer country</span><input name="makerCountry" placeholder="e.g. Spain" /></label>
+            <label className="fld"><span>Manufacturer website</span><input name="makerWebsite" type="url" placeholder="https://" /></label>
             <div className="fld full"><span>Suppliers who stock this line</span>
               {suppliers.length ? (
                 <div className="chk">{suppliers.map((s) => (
                   <label key={s.id}><input type="checkbox" checked={picked.includes(s.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, s.id] : picked.filter((x) => x !== s.id))} />{s.name}</label>
                 ))}</div>
-              ) : <small className="dmeta">No suppliers yet. <Link className="linkb" href="/admin/suppliers">Add suppliers</Link>; you can link them to this catalogue later.</small>}
+              ) : <small className="dmeta">No suppliers yet. Add one below, or on the <Link className="linkb" href="/admin/suppliers">suppliers page</Link>.</small>}
             </div>
+            <label className="fld"><span>New supplier name</span><input name="newSupplier" placeholder="Leave blank if ticked above" /></label>
+            <label className="fld"><span>Supplier country</span><input name="supplierCountry" defaultValue="Bahrain" /></label>
+            <label className="fld full"><span>Supplier website</span><input name="supplierWebsite" type="url" placeholder="https://" /></label>
             <label className={`drop full${attached.csv ? " got" : ""}`}><input type="file" name="csv" accept=".csv,text/csv" required onChange={(e) => setAttached((a) => ({ ...a, csv: e.target.files?.[0] }))} /><b>{attached.csv ? `Attached: ${attached.csv.name}` : "Bulk-upload CSV"}</b><span>{attached.csv ? `${size(attached.csv)}. Click to choose a different file.` : "The 25 template columns, one row per product."}</span></label>
             <a className="linkb full" href="/templates/designease-bulk-template.csv" download>Download the blank template</a>
             <label className={`drop full${attached.zip ? " got" : ""}`}><input type="file" name="zip" accept=".zip,application/zip" onChange={(e) => setAttached((a) => ({ ...a, zip: e.target.files?.[0] }))} /><b>{attached.zip ? `Attached: ${attached.zip.name}` : "Product images (zip)"}</b><span>{attached.zip ? `${size(attached.zip)}. Click to choose a different file.` : "Optional. Surface and room images named as in the Image Uploads column."}</span></label>
+            <label className="chk full"><span><input type="checkbox" name="checkCovers" defaultChecked /> Have Claude check each cover is the tile itself (crops staged shots, sets scenes aside)</span></label>
           </div>
           {err && <p className="auth-msg err" role="alert">{err}</p>}
           <div className="adm-bar" style={{ marginTop: 14 }}>

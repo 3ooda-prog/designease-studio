@@ -9,7 +9,9 @@ export const MOOD_MATERIAL_NAMES: Record<string, string> = {
   marble: "Carrara marble", travertine: "Travertine", oak: "Light oak", walnut: "Walnut", zellige: "Zellige", terrazzo: "Terrazzo",
   micro: "Microcement", limewash: "Limewash plaster", brass: "Brushed brass", linen: "Linen", rattan: "Rattan cane", terracotta: "Terracotta",
 };
-export type MoodProduct = { id: string; name: string; material_type: string | null; images: string[]; variants: { face?: string | null }[] | null };
+export type MoodProduct = { id: string; name: string; material_type: string | null; images: string[]; variants: { face?: string | null; sample?: string | null }[] | null };
 export const matchesMaterial = (p: MoodProduct, id: string) => !!MOOD_MATERIAL_WORDS[id]?.test(`${p.name} ${p.material_type ?? ""}`);
 // a close-up of the tile itself, never a room scene
-export const closeUpOf = (p: MoodProduct) => p.variants?.find((v) => v.face)?.face ?? p.images.find((u) => /-(face|sample)\b/i.test(u)) ?? null;
+export const closeUpOf = (p: MoodProduct) => p.variants?.find((v) => v.face)?.face ?? p.variants?.find((v) => v.sample)?.sample ?? p.images.find((u) => /-(face|sample|surface)\b/i.test(u)) ?? null;
+// the same words for the database (Postgres regular expressions: \y is a word boundary)
+export const moodMaterialPattern = (id: string) => MOOD_MATERIAL_WORDS[id]?.source.replace(/\\b/g, "\\y");

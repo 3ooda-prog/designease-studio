@@ -23,6 +23,7 @@ export type Mapped = {
   sustainability_tags: string[]; size_options: string[]; supplier_name: string | null; category: Category; colour_family: string | null;
   uses: string[]; anti_slip: boolean; render: Record<string, unknown>;
   variants: Variant[];   // file names until published, then public URLs
+  cover_checked?: boolean; // Claude confirmed the covers at upload
 };
 
 const blank = (v: unknown) => (v == null || String(v).trim() === "" ? null : String(v).trim());
