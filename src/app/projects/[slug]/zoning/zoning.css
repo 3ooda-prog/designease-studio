@@ -53,3 +53,4 @@
 .zn-dims { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .zn-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .zn-notesbox { font: inherit; font-size: 13.5px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); resize: vertical; }
+.zn-groups { align-self: flex-start; flex-wrap: wrap; }

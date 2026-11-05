@@ -21,7 +21,7 @@ async function Zoning({ params }: { params: PageProps<"/projects/[slug]/zoning">
   await connection(); // signed-in data, read per request
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  const { data: project } = await supabase.from("projects").select("id, slug, name, scope, unit, parcel, land_class, plot_area, site, plan, clients(name)").eq("slug", slug).maybeSingle();
+  const { data: project } = await supabase.from("projects").select("id, slug, name, scope, building_type, unit, parcel, land_class, plot_area, site, plan, clients(name)").eq("slug", slug).maybeSingle();
   if (!project) notFound();
   const [{ data: profile }, { data: zoneLayer }] = await Promise.all([
     supabase.from("profiles").select("role, studios(name)").eq("id", user!.id).maybeSingle(),
@@ -56,7 +56,7 @@ async function Zoning({ params }: { params: PageProps<"/projects/[slug]/zoning">
         <span>{project.name}{project.unit ? `, unit ${project.unit}` : ""}{project.parcel ? `, parcel ${project.parcel}` : ""}</span>
         <Link href={`/projects/${project.slug}/mood`} className="btn sm ghostb">Mood board</Link>
       </TopBar>
-      <ZoningView projectId={project.id} slug={project.slug} name={project.name} interior={interior} frame={frame}
+      <ZoningView projectId={project.id} slug={project.slug} name={project.name} interior={interior} buildingType={project.building_type} frame={frame}
         landClass={project.land_class} deedZone={zoneLayer && zoneLayer.source !== "Studio" ? zoneLayer.note : null} country={site.country ?? "BH"}
         saved={site.zoning ?? null} hasPlan={rooms.length > 0} planFrom={site.planFrom ?? null} editable={profile?.role !== "client"} />
     </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { countryOf, ruleFor, zoneLabel } from "@/lib/zoning";
+import { countryOf, GROUP_LABEL, ruleFor, zoneLabel, type ZoneGroup } from "@/lib/zoning";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { MAX_UPLOAD_MB } from "@/lib/uploads";
@@ -186,7 +186,7 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
                   {interior && <label className="fld"><span>Unit or shop number</span><input value={w.unit} onChange={set("unit")} placeholder="e.g. BF-02, if it sits in a larger building" /></label>}
                   {!interior && <label className="fld"><span>Zoning class</span><select value={w.zone} onChange={set("zone")}>
                     <option value="">Not known yet: read it from the title deed</option>
-                    {countryOf("BH").zones.map((z) => <option key={z.code} value={z.code}>{zoneLabel(z)}</option>)}
+                    {(Object.keys(GROUP_LABEL) as ZoneGroup[]).map((g) => <optgroup key={g} label={GROUP_LABEL[g]}>{countryOf("BH").zones.filter((z) => z.group === g).map((z) => <option key={z.code} value={z.code}>{zoneLabel(z)}</option>)}</optgroup>)}
                   </select></label>}
                   <label className="fld"><span>{interior ? "Floor area (m²)" : "Plot area (m²)"}</span><input value={w.plotArea} onChange={set("plotArea")} inputMode="decimal" placeholder={interior ? "From the lease or drawing, e.g. 30" : "From the title deed, if known"} /></label>
                 </div>

@@ -5,25 +5,30 @@ import { useRouter } from "next/navigation";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { ZoningBlock } from "@/app/api/projects/[id]/zoning/route";
-import { checkAgainst, COMMON_NOTES, countryOf, ruleFor, zoneCode, zoneLabel, type ZoneRule } from "@/lib/zoning";
+import { CASE_BY_CASE_NOTE, checkAgainst, COMMON_NOTES, countryOf, GROUP_LABEL, groupFor, ruleFor, zoneCode, zoneLabel, type ZoneGroup, type ZoneRule } from "@/lib/zoning";
 import "./zoning.css";
 
 type Frame = { x: number; y: number; w: number; d: number; poly: number[][] | null; area: number; from: string };
 type Side = "top" | "bottom" | "left" | "right";
 type Props = {
-  projectId: string; slug: string; name: string; interior: boolean; frame: Frame; landClass: string | null; deedZone: string | null; country: string;
+  projectId: string; slug: string; name: string; interior: boolean; buildingType: string | null; frame: Frame; landClass: string | null; deedZone: string | null; country: string;
   saved: { blocks: ZoningBlock[]; road: string; notes?: string } | null; hasPlan: boolean; planFrom: string | null; editable: boolean;
 };
 
 // the blocks to drag on: a plot's buildings, water, garden and paving, or a unit's zones, rooms and joinery
 type Tray = { g: string; k: string; items: [string, number, number, number?, number?, string?][] }[]; // name, w, d, h, floors, shape
-const PLOT_TRAY: Tray = [
-  { g: "Buildings", k: "building", items: [["Main house", 14, 12, 3.5, 2], ["Majlis", 6, 5, 3.8, 1], ["Pool house", 7, 5, 3.5, 1], ["Annex or maid's room", 5, 4, 3, 1], ["Garage or carport", 6, 5.5, 3, 1], ["Store", 2.5, 2, 3, 1], ["Pergola", 4, 4, 2.8, 1, "pergola"]] },
+const BUILDINGS: Record<ZoneGroup, Tray[number]["items"]> = {
+  residential: [["Main house", 14, 12, 3.5, 2], ["Majlis", 6, 5, 3.8, 1], ["Pool house", 7, 5, 3.5, 1], ["Annex or maid's room", 5, 4, 3, 1], ["Garage or carport", 6, 5.5, 3, 1], ["Store", 2.5, 2, 3, 1], ["Pergola", 4, 4, 2.8, 1, "pergola"]],
+  commercial: [["Showroom", 20, 15, 5, 1], ["Shop units", 12, 8, 4.5, 1], ["Offices", 15, 12, 3.5, 3], ["Apartment block", 18, 14, 3.2, 4], ["Restaurant or café", 10, 8, 4.5, 1], ["Car park deck", 20, 15, 3, 2], ["Store", 2.5, 2, 3, 1]],
+  industrial: [["Warehouse", 30, 20, 8, 1], ["Workshop", 15, 10, 6, 1], ["Offices", 10, 8, 3.5, 2], ["Worker housing", 12, 8, 3, 2], ["Loading canopy", 10, 5, 6, 1, "pergola"], ["Guard house", 3, 3, 3, 1]],
+};
+const PLOT_TRAY = (g: ZoneGroup): Tray => ([
+  { g: "Buildings", k: "building", items: BUILDINGS[g] },
   { g: "Water", k: "water", items: [["Pool", 9, 4], ["Plunge pool", 3, 3], ["Jacuzzi", 2.4, 2.4]] },
   { g: "Landscape", k: "green", items: [["Lawn", 6, 5], ["Planting bed", 4, 1.2], ["Tree", 3, 3, 0, 1, "tree"], ["Palm", 2.2, 2.2, 0, 1, "palm"]] },
-  { g: "Hardscape", k: "hard", items: [["Pool deck", 8, 6], ["Path", 6, 1.2], ["Parking", 5.5, 5.5], ["Driveway", 6, 3]] },
+  { g: "Hardscape", k: "hard", items: g === "residential" ? [["Pool deck", 8, 6], ["Path", 6, 1.2], ["Parking", 5.5, 5.5], ["Driveway", 6, 3]] : [["Parking bays", 12.5, 5], ["Service yard", 10, 8], ["Driveway", 6, 3], ["Path", 6, 1.2]] },
   { g: "Other", k: "note", items: [["Label", 3, 1.4]] },
-];
+] as Tray).filter((t) => g === "residential" || t.k !== "water");
 const UNIT_TRAY: Tray = [
   { g: "Zones", k: "zone", items: [["Front zone", 3, 3.7], ["Back of house", 3, 3.7], ["Waiting area", 2, 2]] },
   { g: "Rooms", k: "building", items: [["Enclosed room", 2.5, 2], ["Store", 1.5, 1.5], ["WC", 1.5, 1.2]] },
@@ -63,16 +68,17 @@ function example(w: number, d: number, inset: Record<Side, number>, road: Side):
   ].filter((q) => q.w > 0.5 && q.d > 0.5 && q.x + q.w <= w + 0.01 && q.y + q.d <= d + 0.01);
 }
 
-const ROOM_TYPE: [RegExp, string][] = [[/majlis/i, "majlis"], [/kitchen|pantry/i, "kitchen"], [/garage|carport/i, "garage"], [/wc|toilet/i, "wc"], [/bath|shower/i, "bath"], [/store/i, "store"], [/maid|annex/i, "maid"], [/pergola/i, "terrace"], [/office/i, "office"], [/laundry/i, "laundry"]];
+const ROOM_TYPE: [RegExp, string][] = [[/majlis/i, "majlis"], [/kitchen|pantry/i, "kitchen"], [/garage|carport/i, "garage"], [/wc|toilet/i, "wc"], [/bath|shower/i, "bath"], [/store/i, "store"], [/maid|annex/i, "maid"], [/pergola/i, "terrace"], [/office/i, "office"], [/laundry/i, "laundry"], [/showroom|shop|retail/i, "retail"], [/café|cafe|restaurant/i, "cafe"], [/warehouse|workshop/i, "store"]];
 const typeOf = (n: string, dflt: string) => ROOM_TYPE.find(([re]) => re.test(n))?.[1] ?? dflt;
 
-export default function ZoningView({ projectId, slug, name, interior, frame, landClass, deedZone, country, saved, hasPlan, planFrom, editable }: Props) {
+export default function ZoningView({ projectId, slug, name, interior, buildingType, frame, landClass, deedZone, country, saved, hasPlan, planFrom, editable }: Props) {
   const router = useRouter();
   const { w: PW, d: PD } = frame;
   const [blocks, setBlocks] = useState<ZoningBlock[]>(saved?.blocks ?? []);
   const [road, setRoad] = useState<Side>((saved?.road as Side) ?? (interior ? "top" : "bottom"));
   const [notes, setNotes] = useState(saved?.notes ?? "");
-  const [zone, setZone] = useState<string>(zoneCode(landClass) ?? "");
+  const [zone, setZone] = useState<string>(zoneCode(landClass, country) ?? "");
+  const [group, setGroup] = useState<ZoneGroup>(() => groupFor(ruleFor(landClass, country), buildingType));
   const [showSetb, setShowSetb] = useState(true);
   const [sel, setSel] = useState<string | null>(null);
   const [status, setStatus] = useState("");
@@ -83,7 +89,7 @@ export default function ZoningView({ projectId, slug, name, interior, frame, lan
   const C = countryOf(country);
   const rule = interior ? null : ruleFor(zone, country);
   const inset = useMemo(() => insets(rule, road, showSetb), [rule, road, showSetb]);
-  const tray = interior ? UNIT_TRAY : PLOT_TRAY;
+  const tray = interior ? UNIT_TRAY : PLOT_TRAY(group);
   const selB = blocks.find((b) => b.id === sel) ?? null;
 
   const push = () => { hist.current.push(JSON.stringify(blocks)); if (hist.current.length > 80) hist.current.shift(); setCanUndo(true); };
@@ -171,7 +177,7 @@ export default function ZoningView({ projectId, slug, name, interior, frame, lan
         items: blocks.filter((b) => b.kind === "counter").map((b) => ({ id: idOf(b.name), name: b.name, x: b.x, y: b.y, w: b.w, d: b.d, h: b.h || 0.9, top: null, body: /work|steel|machine/i.test(b.name) ? "stainless" : "laminate" })),
       } };
     } else {
-      const out = (b: ZoningBlock) => b.kind === "water" ? "pool" : b.kind === "green" ? "garden" : /park|drive|garage/i.test(b.name) ? "parking" : "terrace";
+      const out = (b: ZoningBlock) => b.kind === "water" ? "pool" : b.kind === "green" ? "garden" : /park|drive|garage|yard/i.test(b.name) ? "parking" : "terrace";
       const ground = blocks.filter((b) => b.kind !== "note").map((b) => b.kind === "building" ? room(b, typeOf(b.name, "living"), !/pergola|carport/i.test(b.name)) : room(b, out(b), false));
       plan = { G: { name: "Ground floor", level: "+0.00", rooms: ground } };
       const upper = (n: number) => blocks.filter((b) => b.kind === "building" && (b.floors || 1) > n).map((b) => room({ ...b, name: `${b.name}, ${n === 1 ? "first" : "second"} floor` }, typeOf(b.name, "bedroom"), true));
@@ -186,7 +192,7 @@ export default function ZoningView({ projectId, slug, name, interior, frame, lan
 
   // drawing sizes follow the frame, so a 30 m² unit and a 1,500 m² plot read alike
   const u = Math.min(2, Math.max(0.3, Math.max(PW, PD) / 24)), pad = 1.6 * u;
-  const deedCode = zoneCode(deedZone);
+  const deedCode = zoneCode(deedZone, country);
   return (
     <div className="zn wrap">
       <header className="zn-head">
@@ -209,7 +215,7 @@ export default function ZoningView({ projectId, slug, name, interior, frame, lan
               {editable && <>
                 <button type="button" className="btn sm ghostb" onClick={undo} disabled={!canUndo}>Undo</button>
                 {!interior && <button type="button" className="btn sm ghostb" aria-pressed={showSetb} onClick={() => setShowSetb((v) => !v)}>Setbacks</button>}
-                {!interior && !blocks.length && <button type="button" className="btn sm ghostb" onClick={() => change(example(PW, PD, insets(rule ?? countryOf(country).zones[0], road, true), road))}>Start from an example</button>}
+                {!interior && group === "residential" && !blocks.length && <button type="button" className="btn sm ghostb" onClick={() => change(example(PW, PD, insets(rule ?? countryOf(country).zones[0], road, true), road))}>Start from an example</button>}
                 {blocks.length > 0 && <button type="button" className="btn sm ghostb" onClick={() => { if (window.confirm("Clear every block?")) { change([]); setSel(null); } }}>Clear</button>}
               </>}
               <label className="zn-road">{interior ? "Shopfront or entrance" : "Road side"}
@@ -254,26 +260,31 @@ export default function ZoningView({ projectId, slug, name, interior, frame, lan
           {!interior && (
             <section className="zn-card">
               <h2>Zoning class</h2>
-              <label className="fld"><span>{C.name}</span>
+              <div className="seg mini zn-groups" role="group" aria-label="Kind of zone">
+                {(Object.keys(GROUP_LABEL) as ZoneGroup[]).map((g) => <button key={g} type="button" aria-pressed={group === g} onClick={() => setGroup(g)}>{g === "industrial" ? "Industrial" : g === "commercial" ? "Commercial" : "Residential"}</button>)}
+              </div>
+              <label className="fld"><span>{C.name}, {GROUP_LABEL[group].toLowerCase()}</span>
                 <select value={zone} onChange={(e) => saveZone(e.target.value)} disabled={!editable}>
                   <option value="">Not known yet</option>
-                  {C.zones.map((z) => <option key={z.code} value={z.code}>{zoneLabel(z)}</option>)}
+                  {rule && rule.group !== group && <option value={rule.code}>{zoneLabel(rule)}</option>}
+                  {C.zones.filter((z) => z.group === group).map((z) => <option key={z.code} value={z.code}>{zoneLabel(z)}</option>)}
                 </select>
               </label>
               {deedZone && <p className="zn-hint">{deedCode && deedCode !== zone ? <b>The title deed reads {deedZone}. </b> : "From the title deed: "}{!deedCode || deedCode === zone ? deedZone : "Check which is right."}</p>}
               {!deedZone && !zone && <p className="zn-hint">Pick it from the title deed, or add the deed to the project and Claude reads it.</p>}
-              {rule && (
+              {rule?.caseByCase && <p className="zn-hint"><b>{CASE_BY_CASE_NOTE}</b></p>}
+              {rule && !rule.caseByCase && (
                 <dl className="zn-rule">
                   <dt>Allows</dt><dd>{rule.uses}</dd>
                   <dt>All floors</dt><dd>{rule.totalPct}% of the plot ({m2(frame.area * rule.totalPct / 100)})</dd>
                   <dt>Any one floor</dt><dd>{rule.floorPct}% ({m2(frame.area * rule.floorPct / 100)})</dd>
-                  <dt>Floors, height</dt><dd>{rule.floors} floors, {rule.height} m</dd>
+                  <dt>Floors, height</dt><dd>{rule.floors ? `${rule.floors} floors` : "No fixed number of floors"}, {rule.height ? `${rule.height} m` : "height set with the authority"}</dd>
                   <dt>Setbacks</dt><dd>{[["front", rule.setbacks.front], ["sides", rule.setbacks.side], ["rear", rule.setbacks.rear]].map(([k, v]) => `${k} ${v ? `${v} m` : "on the boundary"}`).join(", ")}</dd>
                   {rule.minPlot && <><dt>Smallest plot</dt><dd>{rule.minPlot} m²</dd></>}
                   {rule.greenPct && <><dt>Kept open</dt><dd>{rule.greenPct}% for planting, paving and paths</dd></>}
                 </dl>
               )}
-              {rule && <ul className="zn-notes">{[...(rule.notes ?? []), ...COMMON_NOTES].map((n) => <li key={n}>{n}</li>)}</ul>}
+              {rule && <ul className="zn-notes">{[...(rule.notes ?? []), ...(rule.group === "residential" ? COMMON_NOTES : [])].map((n) => <li key={n}>{n}</li>)}</ul>}
               <p className="zn-hint">Indicative, from {C.source}. The {C.authority} map for the plot has the final word: confirm before the 2Ds.</p>
             </section>
           )}
@@ -324,9 +335,9 @@ export default function ZoningView({ projectId, slug, name, interior, frame, lan
                 <dt>Joinery</dt><dd>{m2(sum("counter"))}, {blocks.filter((b) => b.kind === "counter").reduce((s, b) => s + b.w, 0).toFixed(1)} m run</dd>
                 <dt>Clear floor</dt><dd>{m2(Math.max(0, frame.area - sum("building") - sum("counter")))} ({Math.round(Math.max(0, frame.area - sum("building") - sum("counter")) / frame.area * 100)}%)</dd>
               </> : <>
-                <dt>Ground floor</dt><dd className={rule && checks.coverPct > rule.floorPct ? "over" : ""}>{m2(checks.footprint)}, {Math.round(checks.coverPct)}%{rule ? ` of ${rule.floorPct}%` : ""}</dd>
-                <dt>All floors</dt><dd className={rule && checks.totalPct > rule.totalPct ? "over" : ""}>{m2(checks.gfa)}, {Math.round(checks.totalPct)}%{rule ? ` of ${rule.totalPct}%` : ""}</dd>
-                {rule && <><dt>Still to build</dt><dd>{m2(Math.max(0, frame.area * rule.totalPct / 100 - checks.gfa))}</dd></>}
+                <dt>Ground floor</dt><dd className={rule && checks.coverPct > rule.floorPct ? "over" : ""}>{m2(checks.footprint)}, {Math.round(checks.coverPct)}%{rule && !rule.caseByCase ? ` of ${rule.floorPct}%` : ""}</dd>
+                <dt>All floors</dt><dd className={rule && checks.totalPct > rule.totalPct ? "over" : ""}>{m2(checks.gfa)}, {Math.round(checks.totalPct)}%{rule && !rule.caseByCase ? ` of ${rule.totalPct}%` : ""}</dd>
+                {rule && !rule.caseByCase && <><dt>Still to build</dt><dd>{m2(Math.max(0, frame.area * rule.totalPct / 100 - checks.gfa))}</dd></>}
                 <dt>Garden</dt><dd>{m2(sum("green"))}</dd>
                 <dt>Water</dt><dd>{m2(sum("water"))}</dd>
                 <dt>Paving</dt><dd>{m2(sum("hard"))}</dd>
