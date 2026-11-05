@@ -7,12 +7,14 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { ZoningBlock } from "@/app/api/projects/[id]/zoning/route";
 import { boxInside, insetPolygon, type Pt } from "@/lib/zoning";
 import { CASE_BY_CASE_NOTE, checkAgainst, COMMON_NOTES, countryOf, GROUP_LABEL, groupFor, ruleFor, zoneCode, zoneLabel, type ZoneGroup, type ZoneRule } from "@/lib/zoning";
+import { checkWithRegistry } from "@/lib/deedQr";
 import "./zoning.css";
 
 type Frame = { x: number; y: number; w: number; d: number; poly: number[][] | null; area: number; from: string };
 type Side = "top" | "bottom" | "left" | "right";
+type Deed = { id: string; title: string; check: { ok: boolean; at: string | null; deedNo: string | null; parcel: string | null; area: number | null; allMatch: boolean; matches: Record<string, boolean>; error: string | null } | null };
 type Props = {
-  projectId: string; slug: string; name: string; interior: boolean; buildingType: string | null; frame: Frame; landClass: string | null; deedZone: string | null; parcel: string | null; lockedBy: string | null; country: string;
+  projectId: string; slug: string; name: string; interior: boolean; buildingType: string | null; frame: Frame; landClass: string | null; deedZone: string | null; parcel: string | null; lockedBy: string | null; deed: Deed | null; country: string;
   saved: { blocks: ZoningBlock[]; road: string; notes?: string } | null; hasPlan: boolean; planFrom: string | null; editable: boolean;
 };
 
@@ -72,7 +74,7 @@ function example(w: number, d: number, inset: Record<Side, number>, road: Side):
 const ROOM_TYPE: [RegExp, string][] = [[/majlis/i, "majlis"], [/kitchen|pantry/i, "kitchen"], [/garage|carport/i, "garage"], [/wc|toilet/i, "wc"], [/bath|shower/i, "bath"], [/store/i, "store"], [/maid|annex/i, "maid"], [/pergola/i, "terrace"], [/office/i, "office"], [/laundry/i, "laundry"], [/showroom|shop|retail/i, "retail"], [/café|cafe|restaurant/i, "cafe"], [/warehouse|workshop/i, "store"]];
 const typeOf = (n: string, dflt: string) => ROOM_TYPE.find(([re]) => re.test(n))?.[1] ?? dflt;
 
-export default function ZoningView({ projectId, slug, name, interior, buildingType, frame, landClass, deedZone, parcel, lockedBy, country, saved, hasPlan, planFrom, editable }: Props) {
+export default function ZoningView({ projectId, slug, name, interior, buildingType, frame, landClass, deedZone, parcel, lockedBy, deed, country, saved, hasPlan, planFrom, editable }: Props) {
   const router = useRouter();
   const { w: PW, d: PD } = frame;
   const [blocks, setBlocks] = useState<ZoningBlock[]>(saved?.blocks ?? []);
@@ -282,6 +284,7 @@ export default function ZoningView({ projectId, slug, name, interior, buildingTy
                 </select>
               </label>
               </>}
+              {deed && <DeedCheck deed={deed} onDone={() => router.refresh()} />}
               {C.code === "BH" && parcel && <a className="zn-hint zn-link" href={`https://www.upda.gov.bh/en/Parcel_Search.aspx?parcel=${encodeURIComponent(parcel.replace(/\D/g, ""))}`} target="_blank" rel="noopener noreferrer">Check parcel {parcel} on the UPDA parcel search ↗</a>}
               {deedZone && !lockedBy && <p className="zn-hint">{deedCode && deedCode !== zone ? <b>The title deed reads {deedZone}. </b> : "From the title deed: "}{!deedCode || deedCode === zone ? deedZone : "Check which is right."}</p>}
               {!deedZone && !zone && <p className="zn-hint">Upload the title deed and Claude reads the class and locks it. Until then, pick it here{parcel ? " from the UPDA parcel search" : ""}.</p>}
@@ -364,6 +367,29 @@ export default function ZoningView({ projectId, slug, name, interior, buildingTy
           </section>
         </aside>
       </div>
+    </div>
+  );
+}
+
+// the title deed checked against the land registry through its QR code: the result, or a button to run it
+function DeedCheck({ deed, onDone }: { deed: Deed; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const c = deed.check;
+  const when = c?.at ? new Date(c.at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
+  const differ = c?.ok && !c.allMatch ? [c.matches.deedNo === false && "deed number", c.matches.parcel === false && "parcel", c.matches.area === false && "area"].filter(Boolean).join(", ") : "";
+  return (
+    <div className={`zn-deed${c?.ok ? (c.allMatch ? " ok" : " warn") : ""}`}>
+      {c?.ok
+        ? <span>{c.allMatch ? "✓ Matches the land registry" : "Checked with the land registry"}: deed {c.deedNo}, parcel {c.parcel}, {c.area} m²{when ? `, on ${when}` : ""}.{differ ? ` The ${differ} read from the scan differ; the registry's are used.` : ""}</span>
+        : <span>{c?.error ? `${deed.title}: ${c.error}` : `${deed.title} hasn't been checked with the land registry.`}</span>}
+      {(!c?.ok || !c.allMatch) && <button type="button" className="btn sm ghostb" disabled={busy} onClick={async () => {
+        setBusy(true); setErr("");
+        const r = await checkWithRegistry(deed.id).catch(() => ({ ok: false, error: "The check didn't finish." }));
+        setBusy(false);
+        if (r.ok) onDone(); else setErr(r.error ?? "The check didn't finish.");
+      }}>{busy ? "Reading the QR code…" : c ? "Check again" : "Check with the land registry"}</button>}
+      {err && <span className="zn-err">{err}</span>}
     </div>
   );
 }

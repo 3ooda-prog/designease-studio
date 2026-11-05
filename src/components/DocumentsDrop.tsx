@@ -1,5 +1,6 @@
 "use client";
 
+import { checkWithRegistry } from "@/lib/deedQr";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -60,7 +61,7 @@ export async function readUploaded(documentId: string, onState: (s: Item["state"
   onState("reading", "Choosing the pages to read…");
   const prep = await preparePages(documentId, file, choose, onState, always);
   const filled = new Set<string>();
-  let title = "";
+  let title = "", type = "";
   for (let part = 0; part < 20; part++) {
     onState("reading", part ? `Claude is reading part ${part + 1}${prep ? ` of ${prep.parts.length}` : ""}…` : "Claude is reading it…");
     const body = prep && part < prep.parts.length
@@ -70,12 +71,21 @@ export async function readUploaded(documentId: string, onState: (s: Item["state"
     const j = await r.json().catch(() => ({ ok: false, error: r.status === 504 || r.status === 502 ? "The read took longer than the server allows. Try again; large documents are read in parts." : `Server error ${r.status}` }));
     if (!j.ok) { onState("error", `${title ? `Read in part (filed as ${title}). ` : "Saved, but not read: "}${j.error}`); return; }
     title = j.title || title;
+    type = j.type || type;
     // each part reports the finishes placed so far, so only the latest count is kept
     (j.filled ?? []).forEach((f: string) => { if (/finishes plan$/.test(f)) [...filled].filter((x) => /finishes plan$/.test(x)).forEach((x) => filled.delete(x)); filled.add(f.replace("_", " ")); });
     if (j.done) break;
     onState("reading", `Read part ${part + 1} of ${j.parts}…`);
   }
-  onState("done", `Filed as ${title}${filled.size ? `; filled ${[...filled].join(", ")}` : ""}`);
+  const filedAs = `Filed as ${title}${filled.size ? `; filled ${[...filled].join(", ")}` : ""}`;
+  // a title deed is checked against the land registry through the QR code printed on it
+  if (type === "deed") {
+    onState("reading", `${filedAs}. Checking it with the land registry…`);
+    const c = await checkWithRegistry(documentId, file).catch(() => ({ ok: false, error: "The land registry check didn't finish.", summary: undefined }));
+    onState("done", `${filedAs}. ${c.ok ? c.summary : c.error}`);
+    return;
+  }
+  onState("done", filedAs);
 }
 
 export default function DocumentsDrop({ projectId, phase, unread = [], readable = [] }: { projectId: string; phase: number; unread?: string[]; readable?: { id: string; title: string }[] }) {

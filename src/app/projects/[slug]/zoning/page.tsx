@@ -23,10 +23,15 @@ async function Zoning({ params }: { params: PageProps<"/projects/[slug]/zoning">
   const { data: { user } } = await supabase.auth.getUser();
   const { data: project } = await supabase.from("projects").select("id, slug, name, scope, building_type, unit, parcel, land_class, plot_area, site, plan, clients(name)").eq("slug", slug).maybeSingle();
   if (!project) notFound();
-  const [{ data: profile }, { data: zoneLayer }] = await Promise.all([
+  const [{ data: profile }, { data: zoneLayer }, { data: deeds }] = await Promise.all([
     supabase.from("profiles").select("role, studios(name)").eq("id", user!.id).maybeSingle(),
     supabase.from("project_layers").select("status, source, note").eq("project_id", project.id).eq("layer", "zone").maybeSingle(),
+    supabase.from("documents").select("id, title, registry, extracted->>doc_type").eq("project_id", project.id).not("storage_path", "is", null).order("created_at", { ascending: false }),
   ]);
+  // the latest title deed with a file, and its land registry check (for the studio only)
+  const deedRow = (deeds ?? []).find((d) => (d as { doc_type?: string }).doc_type === "deed");
+  const reg = deedRow?.registry as { ok?: boolean; checkedAt?: string; deedNo?: string; parcel?: string; area?: number; allMatch?: boolean; matches?: Record<string, boolean>; error?: string } | null;
+  const deed = deedRow && profile?.role !== "client" ? { id: deedRow.id as string, title: (deedRow.title as string) || "Title deed", check: reg ? { ok: !!reg.ok, at: reg.checkedAt ?? null, deedNo: reg.deedNo ?? null, parcel: reg.parcel ?? null, area: reg.area ?? null, allMatch: !!reg.allMatch, matches: reg.matches ?? {}, error: reg.error ?? null } : null } : null;
   const studio = (profile?.studios as unknown as { name: string } | null)?.name ?? "DesignEase";
   const site = (project.site ?? {}) as Site;
   const interior = project.scope === "interior";
@@ -57,7 +62,7 @@ async function Zoning({ params }: { params: PageProps<"/projects/[slug]/zoning">
         <Link href={`/projects/${project.slug}/mood`} className="btn sm ghostb">Mood board</Link>
       </TopBar>
       <ZoningView projectId={project.id} slug={project.slug} name={project.name} interior={interior} buildingType={project.building_type} frame={frame}
-        landClass={project.land_class} deedZone={zoneLayer && zoneLayer.source !== "Studio" ? zoneLayer.note : null} parcel={project.parcel}
+        landClass={project.land_class} deedZone={zoneLayer && zoneLayer.source !== "Studio" ? zoneLayer.note : null} parcel={project.parcel} deed={deed}
         lockedBy={zoneLayer?.status === "confirmed" && zoneLayer.source !== "Studio" ? zoneLayer.source ?? "the title deed" : null} country={site.country ?? "BH"}
         saved={site.zoning ?? null} hasPlan={rooms.length > 0} planFrom={site.planFrom ?? null} editable={profile?.role !== "client"} />
     </div>

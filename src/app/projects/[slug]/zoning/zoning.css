@@ -58,3 +58,8 @@
 .zn-lock b { font-size: 14.5px; color: var(--ink); font-weight: 600; }
 .zn-lock span { font-size: 12.5px; color: var(--ink-3); }
 .zn-link { color: var(--blueprint); text-decoration: underline; text-underline-offset: 2px; }
+.zn-deed { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line); font-size: 12.5px; color: var(--ink-2); }
+.zn-deed.ok { border-color: color-mix(in srgb, var(--ok) 50%, var(--line)); }
+.zn-deed.ok span:first-child { color: var(--ok); }
+.zn-deed.warn { border-color: color-mix(in srgb, var(--leather) 60%, var(--line)); }
+.zn-err { color: #b03a2e; }
