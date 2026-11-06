@@ -1,10 +1,13 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { connection } from "next/server";
 import Loader from "@/components/Loader";
 import TopBar from "@/components/TopBar";
 import DashHero from "./DashHero";
 import NewProjectWizard from "./NewProjectWizard";
 import { loadStudio } from "@/lib/data";
+import { createClient } from "@/lib/supabase/server";
+import Landing from "./landing/Landing";
 
 function greeting(name: string | null | undefined) {
   const h = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: "Asia/Bahrain" }).format(new Date()));
@@ -13,13 +16,25 @@ function greeting(name: string | null | undefined) {
 }
 
 export default function Page() {
-  return <Suspense fallback={<Loader label="Opening your projects" />}><StudioDashboard /></Suspense>;
+  return <Suspense fallback={<Loader label="Opening DesignEase" />}><Home /></Suspense>;
+}
+
+// Signed-out visitors get the public landing page; signed-in users their studio.
+async function Home() {
+  await connection(); // who is signed in decides the page
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  return user ? <StudioDashboard /> : <Landing />;
 }
 
 async function StudioDashboard() {
   const { user, profile, studio, phases, stages, projects, needs, docNeeds } = await loadStudio();
   const today = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Bahrain" }).format(new Date());
   const waiting = needs.filter((n) => n.waiting).length;
+  // admins see open landing-page enquiries alongside the studio's own needs
+  const enquiries = profile?.role === "admin"
+    ? (await (await createClient()).from("enquiries").select("id", { count: "exact", head: true }).eq("handled", false)).count ?? 0
+    : 0;
   const phaseName = (p: number) => phases[p]?.n ?? `Phase ${p}`;
 
   return (
@@ -41,8 +56,11 @@ async function StudioDashboard() {
           <div className="sb-grid">
             <div className="sb-card">
               <h3>Needs you</h3>
-              {needs.length ? (
+              {needs.length || enquiries ? (
                 <ul className="needs">
+                  {enquiries > 0 && (
+                    <li><span className="nd"></span><div><b><Link className="linkb" href="/admin/enquiries">{enquiries} new enquir{enquiries > 1 ? "ies" : "y"}</Link></b><small>From the landing page, waiting for a reply.</small></div></li>
+                  )}
                   {needs.map((n) => (
                     <li key={n.id}><span className={`nd${n.waiting ? " wait" : ""}`}></span><div><b>{n.title}</b><small>{n.detail}</small></div></li>
                   ))}

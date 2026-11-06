@@ -35,3 +35,27 @@
 .empty { color: var(--ink-3); font-size: 14px; padding: 18px 0; }
 .drop.got { border-style: solid; border-color: var(--ok); background: var(--ok-soft); }
 .drop.got b { color: var(--ok); }
+
+/* enquiries inbox */
+.enq-list { list-style: none; margin: 0; padding: 0; }
+.enq-list li { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr) 290px; gap: 20px; padding: 16px 0; border-bottom: 1px solid var(--line); align-items: start; }
+.enq-list li:first-child { padding-top: 4px; }
+.enq-list li:last-child { border-bottom: 0; padding-bottom: 4px; }
+.enq-list li.done { opacity: .62; }
+.enq-top { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
+.enq-top time { font-size: 12.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.enq-who b { display: block; font-size: 15px; }
+.enq-who small { display: block; font-size: 13px; color: var(--ink-2); }
+.st.enq-homeowner { background: var(--leather-soft); color: var(--leather-ink); }
+.st.enq-studio { background: var(--blueprint-soft); color: var(--blueprint); }
+.st.enq-supplier { background: var(--sunk); color: var(--ink-2); }
+.enq-body p { margin: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.enq-body .enq-none { color: var(--ink-3); }
+.enq-contact { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px; }
+.enq-contact .linkb { overflow-wrap: anywhere; }
+.enq-act { display: flex; gap: 12px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .enq-list li { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .enq-act { justify-content: flex-start; }
+}
+.adm-badge { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: var(--leather); color: #FFFFFF; font-size: 11.5px; font-weight: 600; line-height: 18px; text-align: center; }
