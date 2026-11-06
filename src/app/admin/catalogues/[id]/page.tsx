@@ -81,26 +81,38 @@ export default function ReviewCatalogue() {
     setBusy("Publishing…"); setMsg("");
     try {
       const byName = new Map(suppliers.map((s) => [s.name.toLowerCase(), s.id]));
-      for (const [i, r] of ready.entries()) {
-        setBusy(`Publishing ${i + 1} of ${ready.length}…`);
-        const m = r.mapped;
-        const { supplier_name, cover_checked, ...fields } = m;
-        const { data: p, error } = await supabase.from("products").upsert({
-          ...fields, catalogue_id: id, images: m.images.map(imgUrl), is_published: true, updated_at: new Date().toISOString(),
-          ...(cover_checked ? { cover_checked_at: new Date().toISOString(), cover_note: r.issues.find((i) => /cover|close-up/i.test(i)) ?? "cover is the tile" } : {}),
-          series: m.name, format: m.size_options[0] ?? null,
-          variants: (m.variants ?? []).map((v) => ({ ...v, face: v.face && imgUrl(v.face), sample: v.sample && imgUrl(v.sample), rooms: v.rooms.map(imgUrl) })),
-        }, { onConflict: "serial_id" }).select("id").single();
+      const now = () => new Date().toISOString();
+      // a hundred products per request, so a catalogue of thousands publishes in minutes
+      let done = 0;
+      for (let b = 0; b < ready.length; b += 100) {
+        const batch = ready.slice(b, b + 100);
+        const { data: saved, error } = await supabase.from("products").upsert(batch.map((r) => {
+          const m = r.mapped;
+          const { supplier_name: _s, cover_checked, ...fields } = m; // eslint-disable-line @typescript-eslint/no-unused-vars
+          return {
+            ...fields, catalogue_id: id, images: m.images.map(imgUrl), is_published: true, updated_at: now(),
+            ...(cover_checked ? { cover_checked_at: now(), cover_note: r.issues.find((i) => /cover|close-up/i.test(i)) ?? "cover is the tile" } : {}),
+            series: m.name, format: m.size_options[0] ?? null,
+            variants: (m.variants ?? []).map((v) => ({ ...v, face: v.face && imgUrl(v.face), sample: v.sample && imgUrl(v.sample), rooms: v.rooms.map(imgUrl) })),
+          };
+        }), { onConflict: "serial_id" }).select("id, serial_id");
         if (error) throw error;
-        const sup = new Set(linked);
-        const own = supplier_name && byName.get(supplier_name.toLowerCase());
-        if (own) sup.add(own);
-        if (sup.size) {
-          await supabase.from("product_suppliers").upsert([...sup].map((supplier_id) => ({
-            product_id: p.id, supplier_id, price: m.price_status === "confirmed" ? m.price : null, price_status: m.price_status === "confirmed" ? "confirmed" : "tbc",
-          })), { onConflict: "product_id,supplier_id", ignoreDuplicates: true });
+        const idOf = new Map((saved ?? []).map((p) => [p.serial_id as string, p.id as string]));
+        const links = batch.flatMap((r) => {
+          const pid = idOf.get(r.mapped.serial_id); if (!pid) return [];
+          const sup = new Set(linked);
+          const own = r.mapped.supplier_name && byName.get(r.mapped.supplier_name.toLowerCase());
+          if (own) sup.add(own);
+          const conf = r.mapped.price_status === "confirmed";
+          return [...sup].map((supplier_id) => ({ product_id: pid, supplier_id, price: conf ? r.mapped.price : null, price_status: conf ? "confirmed" : "tbc" }));
+        });
+        if (links.length) await supabase.from("product_suppliers").upsert(links, { onConflict: "product_id,supplier_id", ignoreDuplicates: true });
+        // each row records the product it became
+        for (let k = 0; k < batch.length; k += 10) {
+          await Promise.all(batch.slice(k, k + 10).map((r) => supabase.from("ingest_rows").update({ status: "published", product_id: idOf.get(r.mapped.serial_id) ?? null }).eq("id", r.id)));
         }
-        await supabase.from("ingest_rows").update({ status: "published", product_id: p.id }).eq("id", r.id);
+        done += batch.length;
+        setBusy(`Publishing ${done} of ${ready.length}…`);
       }
       const left = rows.filter((r) => r.status === "pending").length;
       await supabase.from("catalogues").update({ status: left ? "reviewing" : "published" }).eq("id", id);

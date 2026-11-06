@@ -74,7 +74,9 @@ export default function CataloguesPage() {
   const [err, setErr] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   const formRef = useRef<HTMLFormElement>(null);
-  const [attached, setAttached] = useState<{ csv?: File; zip?: File }>({});
+  const [attached, setAttached] = useState<{ csv?: File }>({});
+  // a large catalogue's pictures can come as several zips, added one after another
+  const [zips, setZips] = useState<File[]>([]);
 
   // the PDF reader's output goes straight into this form, as if the files had been chosen by hand
   function attachFromPdf(r: { csv: File; zip: File; meta: CatalogueMeta }) {
@@ -87,8 +89,8 @@ export default function CataloguesPage() {
     const known = makers.find((x) => m.manufacturer && x.name.toLowerCase() === m.manufacturer.toLowerCase());
     if (known) set("maker", known.id); else { set("newMaker", m.manufacturer); set("makerCountry", m.manufacturer_country); }
     const attach = (name: string, file: File) => { const el = form.elements.namedItem(name) as HTMLInputElement; const dt = new DataTransfer(); dt.items.add(file); el.files = dt.files; };
-    attach("csv", r.csv); attach("zip", r.zip);
-    setAttached({ csv: r.csv, zip: r.zip });
+    attach("csv", r.csv);
+    setAttached({ csv: r.csv }); setZips([r.zip]);
     setProg("The CSV and image zip from the PDF are attached, and the details are filled in. Check them, then upload.");
     form.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -116,7 +118,7 @@ export default function CataloguesPage() {
     e.preventDefault();
     setErr(""); setBusy(true);
     const f = new FormData(e.currentTarget);
-    const csv = f.get("csv") as File, zipFile = f.get("zip") as File;
+    const csv = f.get("csv") as File;
     try {
       if (!csv?.size) throw new Error("Choose the bulk-upload CSV.");
       setProg("Reading the CSV…");
@@ -126,12 +128,17 @@ export default function CataloguesPage() {
       const rows = parsed.data.filter((r) => !/^TIL-001$/i.test(r["Serial ID"] ?? "") || !/Carrara Bianco/i.test(r["Product Name"] ?? ""));
       if (!rows.length) throw new Error("The CSV has no product rows.");
 
-      let zip: JSZip | null = null; const zipNames = new Set<string>();
-      if (zipFile?.size) {
-        setProg("Opening the image zip…");
-        zip = await JSZip.loadAsync(zipFile);
-        zip.forEach((path, entry) => { if (!entry.dir && /\.(jpe?g|png|webp)$/i.test(path)) zipNames.add(path.split("/").pop()!); });
+      // every picture name across the zips, and the zip that holds it
+      const zipNames = new Set<string>(), holder = new Map<string, JSZip>();
+      for (const [i, zf] of zips.entries()) {
+        setProg(`Opening image zip ${i + 1} of ${zips.length}…`);
+        const z = await JSZip.loadAsync(zf);
+        z.forEach((path, entry) => {
+          if (entry.dir || !/\.(jpe?g|png|webp)$/i.test(path)) return;
+          const n = path.split("/").pop()!; zipNames.add(n); if (!holder.has(n)) holder.set(n, z);
+        });
       }
+      const zip = zips.length ? true : null;
 
       // manufacturer: pick an existing one or create it by name
       let manufacturer_id = (f.get("maker") as string) || null;
@@ -150,7 +157,7 @@ export default function CataloguesPage() {
 
       setProg("Saving the original files…");
       await supabase.storage.from("catalogues").upload(`${cat.id}/${csv.name}`, csv, { upsert: true });
-      if (zipFile?.size) await supabase.storage.from("catalogues").upload(`${cat.id}/${zipFile.name}`, zipFile, { upsert: true });
+      for (const zf of zips) await supabase.storage.from("catalogues").upload(`${cat.id}/${zf.name}`, zf, { upsert: true });
 
       setProg("Checking each row…");
       const serials = rows.map((r) => r["Serial ID"]).filter(Boolean);
@@ -161,7 +168,7 @@ export default function CataloguesPage() {
       const mappedRows = rows.map((raw) => ({ raw, ...mapRow(raw, zip ? zipNames : null, (matrix ?? []) as MatrixRow[]) }));
 
       // covers: each colour's close-up (or, with none, the product's first picture) is checked by Claude before upload
-      const entryOf = (name: string) => zip!.file(new RegExp(`(^|/)${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))[0];
+      const entryOf = (name: string) => holder.get(name)!.file(new RegExp(`(^|/)${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))[0];
       const verdicts = new Map<string, Checked>(), extra = new Map<string, Blob>();
       if (zip && f.get("checkCovers")) {
         const want = new Map<string, string>();
@@ -262,7 +269,20 @@ export default function CataloguesPage() {
             <label className="fld full"><span>Supplier website</span><input name="supplierWebsite" type="url" placeholder="https://" /></label>
             <label className={`drop full${attached.csv ? " got" : ""}`}><input type="file" name="csv" accept=".csv,text/csv" required onChange={(e) => setAttached((a) => ({ ...a, csv: e.target.files?.[0] }))} /><b>{attached.csv ? `Attached: ${attached.csv.name}` : "Bulk-upload CSV"}</b><span>{attached.csv ? `${size(attached.csv)}. Click to choose a different file.` : "The 25 template columns, one row per product."}</span></label>
             <a className="linkb full" href="/templates/designease-bulk-template.csv" download>Download the blank template</a>
-            <label className={`drop full${attached.zip ? " got" : ""}`}><input type="file" name="zip" accept=".zip,application/zip" onChange={(e) => setAttached((a) => ({ ...a, zip: e.target.files?.[0] }))} /><b>{attached.zip ? `Attached: ${attached.zip.name}` : "Product images (zip)"}</b><span>{attached.zip ? `${size(attached.zip)}. Click to choose a different file.` : "Optional. Surface and room images named as in the Image Uploads column."}</span></label>
+            <label className={`drop full${zips.length ? " got" : ""}`}>
+              <input type="file" name="zips" accept=".zip,application/zip" multiple aria-label="Product images (zip)" onChange={(e) => {
+                const add = [...(e.target.files ?? [])];
+                setZips((z) => [...z, ...add.filter((f) => !z.some((x) => x.name === f.name && x.size === f.size))]);
+                e.target.value = "";
+              }} />
+              <b>{zips.length ? `${zips.length} image zip${zips.length > 1 ? "s" : ""} attached` : "Product images (zip)"}</b>
+              <span>{zips.length ? `${size(new File(zips, "all"))} in all. Click to add more zips.` : "Optional. Surface and room images named as in the Image Uploads column; several zips can be added."}</span>
+            </label>
+            {zips.length > 0 && (
+              <ul className="full" style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: "var(--ink-2)" }}>
+                {zips.map((z) => <li key={z.name + z.size}>{z.name} ({size(z)}) <button type="button" className="linkb" onClick={() => setZips((l) => l.filter((x) => x !== z))}>Remove</button></li>)}
+              </ul>
+            )}
             <label className="chk full"><span><input type="checkbox" name="checkCovers" defaultChecked /> Have Claude check each cover is the tile itself (crops staged shots, sets scenes aside)</span></label>
           </div>
           {err && <p className="auth-msg err" role="alert">{err}</p>}

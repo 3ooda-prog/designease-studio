@@ -51,8 +51,19 @@ function useTinted(v: Variant | undefined, borrowed: Variant | null, src: string
   return { src: borrowed && tinted?.key === key ? tinted.url : src, approximate: !!borrowed, tiled, drawn: false };
 }
 
-const Picture = ({ src, tiled, alt }: { src: string; tiled: boolean; alt: string }) =>
-  tiled ? <div className="tiled" role="img" aria-label={alt} style={{ backgroundImage: `url("${src}")` }} /> : <img src={src} alt={alt} loading="lazy" />;
+// A tile close-up fills the square without cutting a tile: a near-square picture is cropped lightly, but a long one
+// (a 20x120 plank, or a laid sample of several long tiles) is shown whole, repeated along its short side as many
+// times as it takes to fill the frame. Repeating a laid sample tile by tile would split tiles at the photo's edges.
+function Picture({ src, alt, tile }: { src: string; alt: string; tile: boolean; tiled?: boolean }) {
+  const [ratio, setRatio] = useState<{ src: string; r: number } | null>(null);
+  const r = ratio?.src === src ? ratio.r : null;
+  const img = <img src={src} alt={alt} loading="lazy" onLoad={(e) => { const i = e.currentTarget; if (i.naturalWidth && i.naturalHeight) setRatio({ src, r: i.naturalWidth / i.naturalHeight }); }} />;
+  if (!tile || r == null || (r < 1.25 && r > 0.8)) return img;
+  const wide = r >= 1, n = Math.max(1, Math.round(wide ? r : 1 / r));
+  // between 1.25:1 and 1.5:1 one whole copy fits: shown entire on the frame's background
+  if (n === 1) return <img src={src} alt={alt} style={{ objectFit: "contain" }} />;
+  return <div className="stacked" role="img" aria-label={alt} style={{ backgroundImage: `url("${src}")`, backgroundSize: wide ? `100% ${100 / n}%` : `${100 / n}% 100%`, backgroundRepeat: wide ? "repeat-y" : "repeat-x" }} />;
+}
 
 function Swatch({ v, img }: { v: Variant; img?: string | null }) {
   return <i style={{ background: v.hex ?? (img ? `center/cover url(${img})` : "var(--sunk)") }} />;
@@ -62,11 +73,11 @@ export function ProductCard({ p, onOpen }: { p: MarketProduct; onOpen: (p: Marke
   const cs = colours(p.variants);
   const [sel, setSel] = useState(cs[0]?.key);
   const v = p.variants.find((x) => x.key === sel);
-  const { src, tiled, drawn } = useVariantImage(p, v);
+  const { src, drawn } = useVariantImage(p, v);
   return (
     <div className="mk-card" role="button" tabIndex={0} onClick={() => onOpen(p, sel)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(p, sel); } }} aria-label={`${p.name}, details`}>
       <div className="mk-img">
-        {src ? <Picture src={src} tiled={tiled} alt="" /> : <div style={{ width: "100%", height: "100%", background: v?.hex ?? p.render?.base ?? "var(--sunk)" }} />}
+        {src ? <Picture src={src} tile={!drawn} alt="" /> : <div style={{ width: "100%", height: "100%", background: v?.hex ?? p.render?.base ?? "var(--sunk)" }} />}
         <span className="tag"><PriceTag s={p.price_status} /></span>
         {drawn && src && <span className="mk-drawn" title="Drawn from the product's colour and pattern; close-up photo to come">Illustration</span>}
       </div>
@@ -129,7 +140,7 @@ function DialogBody({ p, initial, onClose }: { p: MarketProduct; initial?: strin
       <div className="pd-gal">
         <div className="pd-main">
           {spec && view === "3d" ? <Tile3D spec={spec} place={place} light={light} />
-            : shown ? <Picture src={shown} tiled={tiled && shown === src} alt={`${p.name}${v ? `, ${v.colour}` : ""}`} /> : <div style={{ width: "100%", height: "100%", background: v?.hex ?? "var(--sunk)" }} />}
+            : shown ? <Picture src={shown} tile={!drawn && (shown === src || shown === v?.face || shown === v?.sample)} alt={`${p.name}${v ? `, ${v.colour}` : ""}`} /> : <div style={{ width: "100%", height: "100%", background: v?.hex ?? "var(--sunk)" }} />}
           {view === "photo" && approximate && shown === src && <span className="note-ap">Colour approximated from another colour&apos;s photo</span>}
           {view === "photo" && drawn && shown === src && <span className="note-ap">Drawn from the product&apos;s colour and pattern; close-up photo to come</span>}
           {spec && (
