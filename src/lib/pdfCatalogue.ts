@@ -6,6 +6,8 @@ import * as pdfjs from "pdfjs-dist";
 import { TEMPLATE_COLUMNS } from "@/lib/ingest";
 import type { FoundProduct } from "@/lib/cataloguePrompt";
 import { variantKey } from "@/lib/variants";
+import { subSource, type Source } from "@/lib/pictureSource";
+export { subSource };
 
 if (typeof window !== "undefined") {
   pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
@@ -111,11 +113,33 @@ function trimDarkEdges(c: HTMLCanvasElement) {
     return [lo, hi];
   };
   const [y0, y1] = cut(rows), [x0, x1] = cut(cols);
-  if (y0 === 0 && y1 === sh && x0 === 0 && x1 === sw) return c;
+  if (y0 === 0 && y1 === sh && x0 === 0 && x1 === sw) return { c, x: 0, y: 0 };
   const X0 = Math.floor(x0 / k), Y0 = Math.floor(y0 / k), W = Math.max(1, Math.floor((x1 - x0) / k) - 2), H = Math.max(1, Math.floor((y1 - y0) / k) - 2);
   const o = document.createElement("canvas"); o.width = W; o.height = H;
   o.getContext("2d")!.drawImage(c, X0 + 1, Y0 + 1, W, H, 0, 0, W, H);
-  return o;
+  return { c: o, x: X0 + 1, y: Y0 + 1 };
+}
+
+
+// Re-cuts a frame from the page at full resolution, as the reader first did.
+export async function cutFrame(pdf: Pdf, s: Source) {
+  const page = await pdf.getPage(s.page);
+  const w1 = page.getViewport({ scale: 1 }).width;
+  const scale = Math.min(Math.max(2, s.scale || 2), 7000 / w1, 4);
+  const { canvas } = await render(pdf, s.page, scale);
+  const [x0, y0, x1, y1] = s.box.map((v) => Math.round(v * scale));
+  const c = document.createElement("canvas"); c.width = Math.max(8, x1 - x0); c.height = Math.max(8, y1 - y0);
+  c.getContext("2d")!.drawImage(canvas, x0, y0, c.width, c.height, 0, 0, c.width, c.height);
+  const blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!), "image/jpeg", 0.93));
+  return { blob, w: c.width, h: c.height, colours: sampleColours(c) };
+}
+
+// The page drawn small enough to show on screen, for the reviewer's frame view.
+export async function pageImage(pdf: Pdf, n: number, width: number) {
+  const page = await pdf.getPage(n);
+  const vp1 = page.getViewport({ scale: 1 });
+  const { canvas } = await render(pdf, n, width / vp1.width);
+  return { url: canvas.toDataURL("image/jpeg", 0.85), pw: vp1.width, ph: vp1.height };
 }
 
 // Crops at the picture's own resolution (never downsampled), inset a few pixels to drop borders.
@@ -123,11 +147,11 @@ function trimDarkEdges(c: HTMLCanvasElement) {
 export async function cropPictures(pdf: Pdf, wanted: Picture[], faceIds: Set<number>, onPage?: (done: number, total: number) => void) {
   const byPage = new Map<number, Picture[]>();
   wanted.forEach((p) => byPage.set(p.page, [...(byPage.get(p.page) ?? []), p]));
-  const out = new Map<number, { blob: Blob; w: number; h: number; colours: { base: string; vein: string } }>();
+  const out = new Map<number, Crop>();
   let done = 0;
   for (const [n, pics] of byPage) {
     const page = await pdf.getPage(n);
-    const w1 = page.getViewport({ scale: 1 }).width;
+    const vp1 = page.getViewport({ scale: 1 }), w1 = vp1.width;
     // native resolution of the sharpest picture on the page, capped to keep the canvas within browser limits
     const native = Math.max(2, ...pics.map((p) => (p.srcW ? p.srcW / (p.box[2] - p.box[0]) : 2)));
     const scale = Math.min(native, 7000 / w1, 4);
@@ -138,9 +162,11 @@ export async function cropPictures(pdf: Pdf, wanted: Picture[], faceIds: Set<num
       const w = x1 - x0, h = y1 - y0;
       const raw = document.createElement("canvas"); raw.width = w; raw.height = h;
       raw.getContext("2d")!.drawImage(canvas, x0, y0, w, h, 0, 0, w, h);
-      const c = faceIds.has(p.id) ? trimDarkEdges(raw) : raw;
+      const t = faceIds.has(p.id) ? trimDarkEdges(raw) : { c: raw, x: 0, y: 0 }, c = t.c;
       const blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!), "image/jpeg", 0.93));
-      out.set(p.id, { blob, w: c.width, h: c.height, colours: sampleColours(c) });
+      const X = x0 + t.x, Y = y0 + t.y;
+      const src: Source = { page: n, box: [X / scale, Y / scale, (X + c.width) / scale, (Y + c.height) / scale], pw: vp1.width, ph: vp1.height, scale };
+      out.set(p.id, { blob, w: c.width, h: c.height, colours: sampleColours(c), src });
     }
     onPage?.(++done, byPage.size);
   }
@@ -199,13 +225,13 @@ export function mergeFound(into: Map<string, FoundProduct>, incoming: FoundProdu
   }
 }
 
-type Crop = { blob: Blob; w: number; h: number; colours: { base: string; vein: string } };
+type Crop = { blob: Blob; w: number; h: number; colours: { base: string; vein: string }; src?: Source };
 
 // One CSV row per product in the template's column order, plus the image files it names. Each colour's
 // pictures, codes and colour value travel in the extra "Variants" column so nothing is lost on re-upload.
 export function buildRows(found: FoundProduct[], opts: { brand: string; collection: string; firstSerial: number; crops: Map<number, Crop> }) {
   const rows: Record<string, string>[] = [];
-  const files: { name: string; blob: Blob }[] = [];
+  const files: { name: string; blob: Blob; src?: Source }[] = [];
   const prefix = [slug(opts.brand), slug(opts.collection)].filter((s) => s !== "item").join("-") || "catalogue";
   const seen = new Set<string>();
   found.forEach((p, i) => {
@@ -217,7 +243,7 @@ export function buildRows(found: FoundProduct[], opts: { brand: string; collecti
       if (id < 1) return null;
       if (named.has(id)) return named.get(id)!;
       const c = opts.crops.get(id); if (!c) return null;
-      files.push({ name, blob: c.blob }); named.set(id, name); imgs.push(name); return name;
+      files.push({ name, blob: c.blob, src: c.src }); named.set(id, name); imgs.push(name); return name;
     };
     let room = 0;
     const variants = p.variants.map((v) => {

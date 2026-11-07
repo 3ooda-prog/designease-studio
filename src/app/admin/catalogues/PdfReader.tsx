@@ -9,7 +9,7 @@ import { allRows } from "@/lib/allRows";
 import type { PageInfo, Picture } from "@/lib/pdfCatalogue";
 import type { CatalogueMeta, FoundProduct } from "@/lib/cataloguePrompt";
 
-type Result = { csv: File; zip: File; count: number; variants: number; images: number; notes: string[]; lowRes: number; meta: CatalogueMeta };
+type Result = { csv: File; zip: File; pdf: File; count: number; variants: number; images: number; notes: string[]; lowRes: number; meta: CatalogueMeta };
 const BATCH = 3, PARALLEL = 2; // small batches keep each Claude call inside the host's 60-second function limit
 
 function download(file: File) {
@@ -123,7 +123,7 @@ export default function PdfReader({ onUse, endpoint = "/api/catalogue/parse" }: 
         const x = Number(k), c = crops.get(x)!;
         if (v.kind === "crop" && usableBox(v.box)) {
           const blob = await cropBlob(c.blob, v.box), bm = await createImageBitmap(blob);
-          crops.set(x, { blob, w: bm.width, h: bm.height, colours: lib.sampleColours(bm) }); bm.close(); cropped++;
+          crops.set(x, { blob, w: bm.width, h: bm.height, colours: lib.sampleColours(bm), src: c.src && lib.subSource(c.src, v.box) }); bm.close(); cropped++;
         }
         found.forEach((p) => p.variants.forEach((fv) => {
           const several = v.tiles_across * v.tiles_down > 1;
@@ -148,13 +148,15 @@ export default function PdfReader({ onUse, endpoint = "/api/catalogue/parse" }: 
       const year = meta.year || String(new Date().getFullYear());
       const csvText = Papa.unparse({ fields: [...columns], data: rows.map((r) => columns.map((c) => r[c] ?? "")) });
       const csv = new File([csvText], `designease-bulk-upload-${prefix}-${year}.csv`, { type: "text/csv" });
+      // where each picture was cut from travels in the zip, so the review page can show it on its page
       const zip = new JSZip(); files.forEach((x) => zip.file(x.name, x.blob));
+      zip.file("sources.json", JSON.stringify(Object.fromEntries(files.filter((x) => x.src).map((x) => [x.name, x.src]))));
       const zipFile = new File([await zip.generateAsync({ type: "blob" })], `${prefix}-${year}-product-images.zip`, { type: "application/zip" });
       const lowRes = [...new Set(faceIds)].filter((x) => Math.min(crops.get(x)?.w ?? 0, crops.get(x)?.h ?? 0) < 400).length;
       const noPhoto = found.flatMap((p) => p.variants.filter((v) => v.face < 0 && v.sample < 0).map((v) => `${p.name} ${v.colour}${/^plain$/i.test(v.style) ? "" : ` ${v.style}`}`));
       if (noPhoto.length) notes.push(`No photo of its own for ${noPhoto.length} colour${noPhoto.length > 1 ? "s" : ""} (${noPhoto.slice(0, 6).join(", ")}${noPhoto.length > 6 ? "…" : ""}); they will show another colour's photo recoloured, marked as approximate.`);
       const variantCount = found.reduce((n, p) => n + p.variants.length, 0);
-      setRes({ csv, zip: zipFile, count: rows.length, variants: variantCount, images: files.length, notes: [...new Set(notes)], lowRes, meta });
+      setRes({ csv, zip: zipFile, pdf: file, count: rows.length, variants: variantCount, images: files.length, notes: [...new Set(notes)], lowRes, meta });
       setStep("");
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e)); setStep("");

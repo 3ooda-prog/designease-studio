@@ -13,6 +13,7 @@ import { createClient } from "@/lib/supabase/client";
 import { checkColumns, mapRow, type Mapped, type MatrixRow } from "@/lib/ingest";
 import { checkCovers, cropBlob, usableBox, type Candidate, type Checked } from "@/lib/coverCheck";
 import { isCloseUp } from "@/lib/variants";
+import { subSource, SOURCE_PDF, SOURCES_JSON, type Sources } from "@/lib/pictureSource";
 
 type Cat = { id: string; title: string; brand: string | null; collection: string | null; year: number | null; status: string; row_count: number; created_at: string; manufacturers: { name: string } | null };
 type Named = { id: string; name: string };
@@ -74,24 +75,24 @@ export default function CataloguesPage() {
   const [err, setErr] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   const formRef = useRef<HTMLFormElement>(null);
-  const [attached, setAttached] = useState<{ csv?: File }>({});
+  const [attached, setAttached] = useState<{ csv?: File; pdf?: File }>({});
   // a large catalogue's pictures can come as several zips, added one after another
   const [zips, setZips] = useState<File[]>([]);
 
   // the PDF reader's output goes straight into this form, as if the files had been chosen by hand
-  function attachFromPdf(r: { csv: File; zip: File; meta: CatalogueMeta }) {
+  function attachFromPdf(r: { csv: File; zip: File; pdf: File; meta: CatalogueMeta }) {
     const form = formRef.current; if (!form) return;
     const set = (name: string, v: string) => { const el = form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | null; if (el && v) el.value = v; };
     const m = r.meta;
     set("title", m.title || [m.brand, m.collection, m.year].filter(Boolean).join(" "));
-    set("brand", m.brand); set("collection", m.collection); set("year", (m.year.match(/d{4}/) ?? [""])[0]);
+    set("brand", m.brand); set("collection", m.collection); set("year", (m.year.match(/\d{4}/) ?? [""])[0]);
     if (CATEGORIES.includes(m.category.toLowerCase())) set("category", m.category.toLowerCase());
     const known = makers.find((x) => m.manufacturer && x.name.toLowerCase() === m.manufacturer.toLowerCase());
     if (known) set("maker", known.id); else { set("newMaker", m.manufacturer); set("makerCountry", m.manufacturer_country); }
     const attach = (name: string, file: File) => { const el = form.elements.namedItem(name) as HTMLInputElement; const dt = new DataTransfer(); dt.items.add(file); el.files = dt.files; };
-    attach("csv", r.csv);
-    setAttached({ csv: r.csv }); setZips([r.zip]);
-    setProg("The CSV and image zip from the PDF are attached, and the details are filled in. Check them, then upload.");
+    attach("csv", r.csv); attach("pdf", r.pdf);
+    setAttached({ csv: r.csv, pdf: r.pdf }); setZips([r.zip]);
+    setProg("The CSV, image zip and PDF are attached, and the details are filled in. Check them, then upload.");
     form.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -130,9 +131,13 @@ export default function CataloguesPage() {
 
       // every picture name across the zips, and the zip that holds it
       const zipNames = new Set<string>(), holder = new Map<string, JSZip>();
+      // where each picture was cut from, when the zip came from the PDF reader
+      const sources: Sources = {};
       for (const [i, zf] of zips.entries()) {
         setProg(`Opening image zip ${i + 1} of ${zips.length}…`);
         const z = await JSZip.loadAsync(zf);
+        const sj = z.file(SOURCES_JSON);
+        if (sj) Object.assign(sources, JSON.parse(await sj.async("string")) as Sources);
         z.forEach((path, entry) => {
           if (entry.dir || !/\.(jpe?g|png|webp)$/i.test(path)) return;
           const n = path.split("/").pop()!; zipNames.add(n); if (!holder.has(n)) holder.set(n, z);
@@ -158,6 +163,8 @@ export default function CataloguesPage() {
       setProg("Saving the original files…");
       await supabase.storage.from("catalogues").upload(`${cat.id}/${csv.name}`, csv, { upsert: true });
       for (const zf of zips) await supabase.storage.from("catalogues").upload(`${cat.id}/${zf.name}`, zf, { upsert: true });
+      const pdf = f.get("pdf") as File | null;
+      if (pdf?.size) await supabase.storage.from("catalogues").upload(`${cat.id}/${SOURCE_PDF}`, pdf, { upsert: true, contentType: "application/pdf" });
 
       setProg("Checking each row…");
       const serials = rows.map((r) => r["Serial ID"]).filter(Boolean);
@@ -187,10 +194,13 @@ export default function CataloguesPage() {
           if (x.kind === "crop" || !isCloseUp(k)) {
             const src = cands.find((c) => c.key === k)!.blob;
             extra.set(coverName(k, x), x.kind === "crop" ? await cropBlob(src, x.box) : src);
+            if (sources[k]) sources[coverName(k, x)] = x.kind === "crop" ? subSource(sources[k], x.box) : sources[k];
           }
         }
         if (failed) setProg(`${failed} covers couldn't be checked; they are marked on the review page.`);
       }
+
+      if (Object.keys(sources).length) await supabase.storage.from("catalogues").upload(`${cat.id}/${SOURCES_JSON}`, new Blob([JSON.stringify(sources)], { type: "application/json" }), { upsert: true, contentType: "application/json" });
 
       if (zip) {
         const names = [...zipNames];
@@ -283,6 +293,7 @@ export default function CataloguesPage() {
                 {zips.map((z) => <li key={z.name + z.size}>{z.name} ({size(z)}) <button type="button" className="linkb" onClick={() => setZips((l) => l.filter((x) => x !== z))}>Remove</button></li>)}
               </ul>
             )}
+            <label className={`drop full${attached.pdf ? " got" : ""}`}><input type="file" name="pdf" accept="application/pdf,.pdf" onChange={(e) => setAttached((a) => ({ ...a, pdf: e.target.files?.[0] }))} /><b>{attached.pdf ? `Attached: ${attached.pdf.name}` : "Catalogue PDF"}</b><span>{attached.pdf ? `${size(attached.pdf)}. Kept with the catalogue so each picture can be seen on its page and re-framed.` : "Optional. With a zip from the PDF reader, the review page shows where each picture was cut from and lets you move the frame."}</span></label>
             <label className="chk full"><span><input type="checkbox" name="checkCovers" defaultChecked /> Have Claude check each cover is the tile itself (crops staged shots, sets scenes aside)</span></label>
           </div>
           {err && <p className="auth-msg err" role="alert">{err}</p>}

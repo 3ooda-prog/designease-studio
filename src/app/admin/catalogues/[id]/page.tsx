@@ -8,6 +8,7 @@ import { useParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import type { Mapped, PriceStatus } from "@/lib/ingest";
 import { isCloseUp } from "@/lib/variants";
+import SourceFrame, { type Pic, type Recut } from "./SourceFrame";
 
 type Row = { id: string; row_index: number; mapped: Mapped; issues: string[]; status: "pending" | "approved" | "rejected" | "published"; product_id: string | null };
 type Cat = { id: string; title: string; brand: string | null; collection: string | null; year: number | null; status: string; row_count: number; manufacturers: { name: string } | null };
@@ -17,6 +18,26 @@ type Named = { id: string; name: string };
 const blocking = (r: Row) => !r.mapped.serial_id || !r.mapped.name || !(r.mapped.images.length || (r.mapped.variants ?? []).some((v) => v.face || v.sample));
 // the picture that will lead the card: a colour's own close-up or laid sample, else a close-up named image
 const coverOf = (m: Mapped) => (m.variants ?? []).map((v) => v.face ?? v.sample).find(Boolean) ?? m.images.find(isCloseUp) ?? null;
+// every picture a row uses, the cover first, labelled for the frame view
+function picsOf(m: Mapped): Pic[] {
+  const out = new Map<string, string>(), add = (n: string | null | undefined, label: string) => { if (n && !out.has(n)) out.set(n, label); };
+  const cover = coverOf(m); add(cover, "Cover");
+  (m.variants ?? []).forEach((v) => { const c = /^plain$/i.test(v.style) ? v.colour : `${v.colour} ${v.style}`; add(v.face, c); add(v.sample, `${c} laid`); v.rooms.forEach((r, i) => add(r, `${c} room ${i + 1}`)); });
+  m.images.forEach((n, i) => add(n, isCloseUp(n) ? "Close-up" : `Photo ${i + 1}`));
+  return [...out].map(([name, label]) => ({ name, label }));
+}
+// a re-cut picture takes the old one's place wherever the row names it; a colour taken from the photo follows it
+function swapPicture(m: Mapped, r: Recut): Mapped {
+  const sw = (n: string | null) => (n === r.from ? r.to : n);
+  return {
+    ...m, images: m.images.map((n) => sw(n)!),
+    variants: (m.variants ?? []).map((v) => {
+      const lead = v.face === r.from || (!v.face && v.sample === r.from);
+      return { ...v, face: sw(v.face), sample: sw(v.sample), rooms: v.rooms.map((n) => sw(n)!), ...(lead && v.hex_source === "photo" ? { hex: r.colours.base } : {}) };
+    }),
+  };
+}
+
 const PRICE_LABEL: Record<PriceStatus, string> = { confirmed: "Confirmed", estimated: "Estimated", tbc: "TBC" };
 
 export default function ReviewCatalogue() {
@@ -24,6 +45,7 @@ export default function ReviewCatalogue() {
   const supabase = createClient();
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
+  const [framing, setFraming] = useState<{ row: Row; name: string } | null>(null);
 
   const [data, load, setData] = useLoad(async () => {
     // the database hands back at most 1,000 rows per request, so a large catalogue is read in pages
@@ -60,6 +82,20 @@ export default function ReviewCatalogue() {
     const next = { ...row, mapped: change ? { ...row.mapped, ...change } : row.mapped, status: status ?? row.status };
     setRows((rs) => rs.map((r) => (r.id === row.id ? next : r)));
     await supabase.from("ingest_rows").update({ mapped: next.mapped, status: next.status }).eq("id", row.id);
+  }
+
+  // the frame view re-cut a picture: the row (and, once published, its product) use the new one
+  async function recut(row: Row, r: Recut) {
+    const mapped = swapPicture(row.mapped, r);
+    await patch(row, mapped);
+    if (row.product_id) {
+      const { data: p } = await supabase.from("products").select("images, variants").eq("id", row.product_id).single();
+      if (p) {
+        const json = JSON.stringify(p).split(imgUrl(r.from)).join(imgUrl(r.to));
+        await supabase.from("products").update(JSON.parse(json)).eq("id", row.product_id);
+      }
+    }
+    setMsg(`New frame saved for ${row.mapped.name || "the product"}${row.product_id ? "; the marketplace shows it too" : ""}.`);
   }
 
   async function toggleSupplier(sid: string, on: boolean) {
@@ -169,7 +205,7 @@ export default function ReviewCatalogue() {
             const m = r.mapped, locked = r.status === "published";
             return (
               <tr key={r.id}>
-                <td>{(() => { const c = coverOf(m); return c ? <img className="thumb" src={imgUrl(c)} alt="" loading="lazy" /> : <span className="thumb" title={m.images.length ? "No tile close-up; the marketplace draws one" : "No pictures; can't be published"} style={{ outline: "1px dashed var(--line)" }} />; })()}</td>
+                <td>{(() => { const c = coverOf(m); return c ? <button type="button" className="thumbb" title="See where this picture was cut from" aria-label={`Where the pictures of ${m.name || "this product"} came from`} onClick={() => setFraming({ row: r, name: c })}><img className="thumb" src={imgUrl(c)} alt="" loading="lazy" /></button> : <span className="thumb" title={m.images.length ? "No tile close-up; the marketplace draws one" : "No pictures; can't be published"} style={{ outline: "1px dashed var(--line)" }} />; })()}</td>
                 <td><b>{m.name || "Unnamed"}</b><small>{m.serial_id} · {m.brand ?? "No brand"}</small>
                   {(m.variants ?? []).length > 0 && <span className="swrow" title={(m.variants ?? []).map((v) => `${v.colour}${/^plain$/i.test(v.style) ? "" : ` ${v.style}`}`).join(", ")}>
                     {[...new Map((m.variants ?? []).map((v) => [v.colour, v])).values()].map((v) => <span key={v.key} className={`sw${v.face || v.sample ? "" : " approx"}`} style={{ background: v.hex ?? "var(--sunk)" }} />)}
@@ -203,6 +239,8 @@ export default function ReviewCatalogue() {
           })}</tbody>
         </table></div>
       </div>
+      {framing && <SourceFrame catalogueId={id} pics={picsOf(framing.row.mapped)} start={framing.name}
+        onClose={() => setFraming(null)} onRecut={(r) => recut(rows.find((x) => x.id === framing.row.id) ?? framing.row, r)} />}
     </>
   );
 }
