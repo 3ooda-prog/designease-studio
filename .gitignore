@@ -47,3 +47,5 @@ next-env.d.ts
 
 # offline snapshots built by scripts/snapshot
 /exports
+
+.env*
