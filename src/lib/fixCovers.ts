@@ -4,8 +4,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { checkCovers, cropBlob, usableBox, type Candidate, type Checked } from "@/lib/coverCheck";
 import { isCloseUp, type Variant } from "@/lib/variants";
+import { layoutLabel, type Layout } from "@/lib/layout";
 
-export type CoverProduct = { id: string; serial_id: string; name: string; images: string[]; variants: Variant[] };
+export type CoverProduct = { id: string; serial_id: string; name: string; images: string[]; variants: Variant[]; layout?: Layout | null };
 export type CoverChange = { serial_id: string; name: string; note: string };
 
 const BUCKET = "product-images";
@@ -30,7 +31,7 @@ export async function fixCovers(supabase: SupabaseClient, products: CoverProduct
   let fetched = 0;
   const one = async (p: CoverProduct) => {
     for (const url of candidates(p)) {
-      try { const r = await fetch(url); if (r.ok) cands.push({ key: `${p.id}|${url}`, name: p.name, blob: await r.blob() }); } catch { /* unreachable picture: left as it is */ }
+      try { const r = await fetch(url); if (r.ok) cands.push({ key: `${p.id}|${url}`, name: p.name, layout: p.layout ? layoutLabel(p.layout) : undefined, blob: await r.blob() }); } catch { /* unreachable picture: left as it is */ }
     }
     onProgress(`Fetching covers: ${++fetched} of ${products.length} products…`);
   };

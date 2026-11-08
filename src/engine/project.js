@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { buildScene, ENVS } from './scene.js';
 import { addEnvironment, makePost, LUX } from './realism.js';
+import { tileCanvas, sampleCanvas } from '../lib/tileFit';
 
 export function mountProject(D, H) {
 const AC = new AbortController(), signal = AC.signal; let alive = true; const OBS = [];
@@ -65,7 +66,7 @@ const VEIN=['None','Light','Medium','Heavy'];
 const TILES={};const addTiles=rows=>rows.forEach(([id,name,mat,color,origin,finish,thick,size,tw,th,rate,kind,base,vein,veinCol,uses,anti,ps,img,sample,sampleTiles])=>{
   TILES[id]={id,name,mat,color,origin,finish,thick,size:/\d/.test(size)?size+' cm':size,tw,th,area:+(tw*th).toFixed(4),rate,kind,base,vein,veinCol,uses,anti:!!anti,ps,img:img&&D.images?D.images[img]||null:null,sampleImg:sample&&sampleTiles&&D.images?D.images[sample]||null:null,sampleTiles:sampleTiles||null,
     rough:{Polished:.18,Glossy:.15,Honed:.45,Matte:.7,Textured:.9}[finish]};});addTiles(CAT);
-const COLORS={White:'#F2F0EB',Beige:'#D8C6A6',Grey:'#9A9A96',Black:'#262626',Brown:'#7A5338',Green:'#8CA289',Blue:'#22406A'};
+const COLORS={White:'#F2F0EB',Beige:'#D8C6A6',Grey:'#9A9A96',Black:'#262626',Brown:'#7A5338',Red:'#A3473A',Yellow:'#D9B44A',Green:'#8CA289',Blue:'#22406A',Pink:'#D9A7A5'};
 const FLT={color:null,mat:null,finish:null,vein:null,origin:null,thick:null,maxPrice:null,anti:false,sort:'price',adv:false,all:false};
 // wall-tile surfaces: baths and WCs full height, kitchens a backsplash along their counters, laundry half height on its long wall
 function wallSpec(z){const[x0,x1,y0,y1]=z.r,T=[[x0,y0,x1,y0]],B=[[x0,y1,x1,y1]],Lf=[[x0,y0,x0,y1]],Rt=[[x1,y0,x1,y1]];
@@ -116,11 +117,14 @@ function tileTex(key){
   const grout=T.kind==='gloss'?'rgba(238,235,229,.95)':T.kind==='wood'?'rgba(70,45,25,.38)':T.kind==='zellige'?'rgba(236,232,224,.9)':'rgba(255,255,255,.8)';
   const noGrout=['slat','fluted','micro'].includes(T.kind);
   const gw=noGrout?0:Math.max(1.2,(T.kind==='wood'?.0015:.003)*ppm);
-  if(T.sampleImg){const sw=pw*T.sampleTiles[0],sh=ph*T.sampleTiles[1];for(let yy=0;yy<H;yy+=sh)for(let xx=0;xx<W;xx+=sw)x.drawImage(T.sampleImg,xx,yy,sw,sh);}else for(let j=0;j<ny;j++){const off=T.kind==='wood'?((j*0.37)%1)*pw:0,oy=j*ph;
+  // catalogue photos are fitted first: turned to lie as the size is listed, page margins trimmed, a sheet read as one piece
+  const S=T.sampleImg&&T.sampleImg.width?(T.sampleFit||(T.sampleFit=sampleCanvas(T.sampleImg,T.tw,T.th,T.sampleTiles))):null;
+  const F=T.img&&T.img.width?(T.imgFit||(T.imgFit=tileCanvas(T.img,T.tw,T.th,null))):T.img;
+  if(S){const sw=pw*S.tiles[0],sh=ph*S.tiles[1];for(let yy=0;yy<H;yy+=sh)for(let xx=0;xx<W;xx+=sw)x.drawImage(S.canvas,xx,yy,sw,sh);}else for(let j=0;j<ny;j++){const off=T.kind==='wood'?((j*0.37)%1)*pw:0,oy=j*ph;
     for(let i=-1;i<=nx;i++){const ox=i*pw+off;
       x.save();x.beginPath();x.rect(ox,oy,pw,ph);x.clip();
       const v=T.kind==='micro'?0:(r()-.5)*(T.kind==='slat'?.12:T.kind==='fluted'?.03:T.kind==='zellige'?.3:T.kind==='wood'?.18:T.kind==='gloss'?.1:.06);
-      if(T.img){if(r()<.5&&T.kind!=='wood'){x.save();x.translate(ox+pw,oy);x.scale(-1,1);x.drawImage(T.img,0,0,pw,ph);x.restore();}else x.drawImage(T.img,ox,oy,pw,ph);}else{x.fillStyle=shade(T.base,v);x.fillRect(ox,oy,pw,ph);}
+      if(T.img){if(r()<.5&&T.kind!=='wood'){x.save();x.translate(ox+pw,oy);x.scale(-1,1);x.drawImage(F,0,0,pw,ph);x.restore();}else x.drawImage(F,ox,oy,pw,ph);}else{x.fillStyle=shade(T.base,v);x.fillRect(ox,oy,pw,ph);}
       if(T.img){}else if(T.kind==='marble'){const vl=T.vein||0,vc=T.veinCol||'105,98,92',amp=[0,.55,1,1.45][vl];
         for(let k=0;k<3;k++){const g=x.createRadialGradient(ox+r()*pw,oy+r()*ph,0,ox+r()*pw,oy+r()*ph,pw*.7);g.addColorStop(0,`rgba(${vc},.10)`);g.addColorStop(1,`rgba(${vc},0)`);x.fillStyle=g;x.fillRect(ox,oy,pw,ph);}
         const nv=[0,2,4,6][vl];for(let k=0;k<nv;k++){x.beginPath();x.moveTo(ox-pw*.1,oy+r()*ph);x.bezierCurveTo(ox+pw*.3,oy+r()*ph,ox+pw*.6,oy+r()*ph,ox+pw*1.1,oy+r()*ph);
@@ -409,7 +413,7 @@ function paintHTML(z){const cur=choices[z.id+':paint'],fl=choices[z.id+':floor']
   return `<div class="mk"><div class="frow"><span class="fl">Colours</span><div class="pswatch">${PAINTS.map(([n,h])=>`<button type="button" class="psw" data-hex="${h}" aria-pressed="${cur===h}"><i style="background:${h}"></i><span>${n}</span></button>`).join('')}</div></div>
     <div class="frow"><label class="fl" for="paintHex">Hex code</label><div class="hexrow"><input type="color" id="paintPick" value="${(cur||'#D9C7A7').toLowerCase()}" aria-label="Colour picker"><input id="paintHex" value="${cur||''}" placeholder="#D9C7A7" spellcheck="false" autocomplete="off" maxlength="7"${hexErr?' aria-invalid="true" aria-describedby="hexErr"':''}></div>${hexErr?'<p class="ferr" id="hexErr">Use six hex digits, for example #D9C7A7.</p>':''}</div>
     <div class="frow"><span class="fl">Match from a photo</span><label class="photo"><input type="file" id="paintPhoto" accept="image/*">${PHOTO?`<img src="${PHOTO.url}" alt="Your paint sample">`:'<span class="ph-ic" aria-hidden="true"></span>'}<span><b>${PHOTO?'Try another photo':'Upload a photo of the sample'}</b><small>${PHOTO?`Read as ${PHOTO.hex}, closest preset ${nearest(PHOTO.hex)[0].toLowerCase()}. Close, not exact.`:'A fan deck card or a digital swatch. We average the centre of the image.'}</small></span></label>${photoErr?'<p class="ferr">That file could not be read as an image. Try a JPG or PNG.</p>':''}</div>
-    ${fl?`<div class="pair"><img src="${TEX[fl].url}" alt=""><span>The floor here is ${TILES[fl].name}. Step into the room to see them together.</span></div>`:''}</div>`;}
+    ${fl?`<div class="pair"><img src="${tileTex(fl).url}" alt=""><span>The floor here is ${TILES[fl].name}. Step into the room to see them together.</span></div>`:''}</div>`;}
 function sideHTML(z){const fs=featSide(z);
   return `<div class="frow sidepick"><span class="fl">Which wall</span><div class="chips">${SIDES.filter(s=>z.sideLen[s]>.5).map(s=>`<button type="button" class="chip2" data-side="${s}" aria-pressed="${s===fs}">${SIDE_LAB[s]}, ${one(z.sideLen[s])} m</button>`).join('')}</div><p class="note">Sides as they sit on the plan. Doorways and open links are left out.</p></div>`;}
 function renderPanel(){
@@ -447,7 +451,7 @@ function renderPanel(){
 function renderList(){
   let all=0,feats=0,tot=0;const groups=Object.values(GROUPS).map(g=>{const items=[];g.zones.forEach(z=>surfsOf(z).forEach(s=>{const c=calc(z,s);if(c.done){if(s==='feat')feats++;else all++;tot+=c.tot;items.push({z,s,c,key:choices[z.id+':'+s]});}}));return{g,items};}).filter(x=>x.items.length);
   const what=i=>i.s==='feat'?`feature wall, ${SIDE_LAB[featSide(i.z)].toLowerCase()}`:surfLabel(i.z,i.s).toLowerCase();
-  document.getElementById('list').innerHTML=groups.length?groups.map(x=>`<div class="grp"><h4>${x.g.name} <span style="font-family:var(--body);font-size:12.5px;color:var(--ink-3)">${PLAN[x.g.floor].name}</span></h4>${x.items.map(i=>`<div class="item" role="button" tabindex="0" data-z="${i.z.id}" data-s="${i.s}">${i.s==='paint'?`<i class="psq" style="background:${i.key}"></i>`:`<img src="${TEX[i.key].url}" alt="">`}<div class="a">${x.g.zones.length>1?i.z.name+', ':''}${what(i)}<small>${i.s==='paint'?`${paintName(i.key)}, ${i.key}`:`${i.c.T.name}, ${i.c.T.size}`}</small></div><div class="q">${i.s==='paint'?`${one(i.c.a)} m², ${i.c.L} L`:`${one(i.c.need)} m², ${noSize(i.c.T)&&unitOf(i.c.T)!=='m²'?'size to confirm':i.c.n.toLocaleString('en-US')+' '+(unitOf(i.c.T)==='m²'?'m² to order':unitOf(i.c.T))}`}</div><div class="v">${tbc(i.c.T)?'Price TBC':bd0(i.c.tot)}</div></div>`).join('')}</div>`).join('')
+  document.getElementById('list').innerHTML=groups.length?groups.map(x=>`<div class="grp"><h4>${x.g.name} <span style="font-family:var(--body);font-size:12.5px;color:var(--ink-3)">${PLAN[x.g.floor].name}</span></h4>${x.items.map(i=>`<div class="item" role="button" tabindex="0" data-z="${i.z.id}" data-s="${i.s}">${i.s==='paint'?`<i class="psq" style="background:${i.key}"></i>`:`<img src="${tileTex(i.key).url}" alt="">`}<div class="a">${x.g.zones.length>1?i.z.name+', ':''}${what(i)}<small>${i.s==='paint'?`${paintName(i.key)}, ${i.key}`:`${i.c.T.name}, ${i.c.T.size}`}</small></div><div class="q">${i.s==='paint'?`${one(i.c.a)} m², ${i.c.L} L`:`${one(i.c.need)} m², ${noSize(i.c.T)&&unitOf(i.c.T)!=='m²'?'size to confirm':i.c.n.toLocaleString('en-US')+' '+(unitOf(i.c.T)==='m²'?'m² to order':unitOf(i.c.T))}`}</div><div class="v">${tbc(i.c.T)?'Price TBC':bd0(i.c.tot)}</div></div>`).join('')}</div>`).join('')
     :`<div class="s-empty">Nothing chosen yet. The living room is open beside the plan: pick its floor tile to start.</div>`;
   document.getElementById('sCount').textContent=`${all} of ${SURF_TOTAL} surfaces chosen across ${Object.keys(PLAN).length} floor${Object.keys(PLAN).length>1?'s':''}${feats?`, plus ${feats} feature wall${feats>1?'s':''}`:''}`;
   document.getElementById('sTotal').textContent=bd0(tot);
@@ -491,7 +495,7 @@ function marketHTML(z,t,cur){
       ${base.some(T=>T.anti)?`<div><div class="chips">${chip('anti','1','Anti-slip only',FLT.anti)}</div></div>`:''}
     </div>`;}
   h+=`<div class="meta"><span>${list.length} of ${base.length} ${t==='clad'?'cladding finishes':(t==='wall'?'wall':OUTDOOR.has(z.type)?'outdoor':'floor')+' tiles'}${wetFloor?', anti-slip first':''}</span><label>Sort <select id="sortSel"><option value="price"${FLT.sort==='price'?' selected':''}>Price, low to high</option><option value="price-desc"${FLT.sort==='price-desc'?' selected':''}>Price, high to low</option><option value="name"${FLT.sort==='name'?' selected':''}>Name</option></select></label></div>`;
-  h+=list.length?`<div class="cards" role="radiogroup" aria-label="Tiles">${shown.map(T=>`<button type="button" class="pc" role="radio" aria-checked="${cur===T.id}" data-k="${T.id}"><img src="${TEX[T.id].url}" alt=""><span class="b"><span class="n">${T.name}</span><span class="s">${T.mat}, ${T.size}</span><span class="pr">${T.ps==='tbc'?'Price TBC':'BD '+T.rate+' per m²'}</span><span class="tg">${T.anti?'Anti-slip R11':T.kind==='marble'&&T.vein>=2?VEIN[T.vein]+' veining':T.origin}</span></span></button>`).join('')}</div>`
+  h+=list.length?`<div class="cards" role="radiogroup" aria-label="Tiles">${shown.map(T=>`<button type="button" class="pc" role="radio" aria-checked="${cur===T.id}" data-k="${T.id}"><img src="${tileTex(T.id).url}" alt=""><span class="b"><span class="n">${T.name}</span><span class="s">${T.mat}, ${T.size}</span><span class="pr">${T.ps==='tbc'?'Price TBC':'BD '+T.rate+' per m²'}</span><span class="tg">${T.anti?'Anti-slip R11':T.kind==='marble'&&T.vein>=2?VEIN[T.vein]+' veining':T.origin}</span></span></button>`).join('')}</div>`
     :`<div class="empty">No tiles match these filters. <button type="button" class="clear" data-act="clear">Clear filters</button></div>`;
   if(list.length>6&&!FLT.all)h+=`<button type="button" class="more" data-act="more">Show all ${list.length}</button>`;
   return h+'</div>';

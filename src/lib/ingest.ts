@@ -1,4 +1,7 @@
 import { variantKey, type Variant } from "@/lib/variants";
+import { colourFamily, tidyProduct } from "@/lib/productTidy";
+import { inferLayout, layoutLabel, normaliseLayout, renderLayout, type Layout } from "@/lib/layout";
+export { colourFamily };
 
 // Maps rows of the DesignEase bulk-upload CSV (see the catalogue-ingest skill) onto products.
 // Nothing is guessed: blank cells stay blank, and anything doubtful becomes an issue for the reviewer.
@@ -23,6 +26,7 @@ export type Mapped = {
   sustainability_tags: string[]; size_options: string[]; supplier_name: string | null; category: Category; colour_family: string | null;
   uses: string[]; anti_slip: boolean; render: Record<string, unknown>;
   variants: Variant[];   // file names until published, then public URLs
+  layout: Layout;        // what one sellable item is and how it is laid
   cover_checked?: boolean; // Claude confirmed the covers at upload
 };
 
@@ -30,14 +34,7 @@ const blank = (v: unknown) => (v == null || String(v).trim() === "" ? null : Str
 const list = (v: unknown) => (blank(v) ? String(v).split(";").map((s) => s.trim()).filter(Boolean) : []);
 const num = (v: unknown) => { const s = blank(v); if (!s) return null; const n = Number(s.replace(/,/g, "")); return Number.isFinite(n) ? n : NaN; };
 
-const COLOURS: [string, string][] = [["White", "#F2F0EB"], ["Beige", "#D8C6A6"], ["Grey", "#9A9A96"], ["Black", "#262626"], ["Brown", "#7A5338"], ["Green", "#8CA289"], ["Blue", "#22406A"]];
 const rgb = (h: string) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
-export function colourFamily(hex: string | null) {
-  if (!hex) return null;
-  const a = rgb(hex);
-  return COLOURS.map(([n, h]) => { const b = rgb(h); return [n, (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2] as const; })
-    .sort((x, y) => x[1] - y[1])[0][0];
-}
 
 function categoryOf(material: string, name: string): Category {
   const t = `${material} ${name}`.toLowerCase();
@@ -50,7 +47,7 @@ function categoryOf(material: string, name: string): Category {
 }
 
 // The 2D plan and 3D views draw a tile from a few numbers; these come from the row, never invented.
-function renderOf(m: { material: string; name: string; sizes: string[]; colours: { hex: string | null }[] }) {
+function renderOf(m: { material: string; name: string; sizes: string[]; colours: { hex: string | null }[]; layout: Layout }) {
   const t = `${m.material} ${m.name}`.toLowerCase();
   const kind = /zellige/.test(t) ? "zellige" : /terrazzo/.test(t) ? "terrazzo" : /wood|oak|walnut|timber/.test(t) ? "wood"
     : /marble|travertine|onyx|calacatta|statuario|carrara|vein/.test(t) ? "marble" : /subway|gloss/.test(t) ? "gloss" : "plain";
@@ -58,7 +55,8 @@ function renderOf(m: { material: string; name: string; sizes: string[]; colours:
   const hexes = m.colours.map((c) => c.hex).filter(Boolean) as string[];
   if (hexes[0]) r.base = hexes[0];
   if (kind === "marble" && hexes[1]) { const [a, b, c] = rgb(hexes[1]); r.vein = 2; r.veinCol = `${a},${b},${c}`; }
-  const sz = m.sizes[0]?.match(/(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)/i);
+  Object.assign(r, renderLayout(m.layout));
+  const sz = r.tw ? null : m.sizes[0]?.match(/(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)/i);
   if (sz) {
     const w = Number(sz[1]), h = Number(sz[2]);
     const div = Math.max(w, h) > 400 ? 1000 : 100; // 600x600 is millimetres, 120x280 is centimetres
@@ -112,14 +110,23 @@ export function mapRow(raw: Record<string, string>, zipNames: Set<string> | null
   }
 
   const n = (k: string) => { const v = num(raw[k]); if (Number.isNaN(v)) { issues.push(`${k} is not a number`); return null; } return v; };
-  const render = renderOf({ material, name, sizes, colours });
+  const priceUnit0 = blank(raw["Price Unit"]);
+  const guessed = inferLayout({ name, description: blank(raw["Description"]), material, sizes, priceUnit: priceUnit0 });
+  let layout = guessed.layout;
+  if (blank(raw["Layout"])) {
+    try { layout = normaliseLayout(JSON.parse(raw["Layout"]), guessed.layout); }
+    catch { issues.push("The Layout column isn't valid; the layout was read from the name and sizes instead"); }
+  } else if (!guessed.sure || layout.unit !== "tile" || (layout.shape !== "square" && layout.shape !== "rectangle") || layout.handed) {
+    issues.push(`Layout read from the name: ${layoutLabel(layout)}. Check it`);
+    guessed.notes.forEach((n) => issues.push(`Layout: ${n}`));
+  }
+  const render = renderOf({ material, name, sizes, colours, layout });
   if (category !== "paint" && !render.base) issues.push("No colour hex, so the 3D view will use a neutral swatch");
-  const priceUnit = blank(raw["Price Unit"]) ?? (category === "paint" ? "L" : "sqm");
-  if (/mosaic/i.test(`${material} ${name}`) && priceUnit === "sqm") issues.push("Mosaic priced per sqm: check it isn't sold per sheet");
+  const priceUnit = priceUnit0 ?? (category === "paint" ? "L" : layout.unit === "trim" ? "piece" : "sqm");
+  if (layout.unit === "sheet" && priceUnit === "sqm") issues.push("Mosaic sheet priced per sqm: check it isn't sold per sheet");
+  if (layout.unit === "trim" && priceUnit === "sqm") issues.push("Trim priced per sqm: trims are usually sold per piece or linear metre");
 
-  return {
-    issues,
-    mapped: {
+  const mapped: Mapped = {
       serial_id: serial, name, description: blank(raw["Description"]), material_type: material || null, finish: list(raw["Finish"]),
       tier: blank(raw["Tier"]), thickness_mm: thickness.filter(Number.isFinite), slip_rating: blank(raw["Slip Rating"]),
       edge_rating: blank(raw["Edge Rating"]), price, price_unit: priceUnit, price_status, price_source,
@@ -128,9 +135,31 @@ export function mapRow(raw: Record<string, string>, zipNames: Set<string> | null
       packaging: blank(raw["Packaging"]), color_variants: colours, images, certifications: list(raw["Certifications"]),
       sustainability_tags: list(raw["Sustainability Tags"]), size_options: sizes, supplier_name: blank(raw["Supplier"]), category,
       colour_family: colourFamily((render.base as string) ?? null), uses: category === "paint" ? ["paint"] : category === "cladding" ? ["clad", "wall"] : ["floor", "wall"],
-      anti_slip: /R1[1-3]/i.test(blank(raw["Slip Rating"]) ?? ""), render, variants,
-    },
+      anti_slip: /R1[1-3]/i.test(blank(raw["Slip Rating"]) ?? ""), render, variants, layout,
   };
+  // the colour family from hue and the colour's name, a colour named after a finish renamed, a blank finish taken
+  // from the name; trims drawn as diagrams get their tile's surface in tidyMapped, once every row is read
+  const t = tidyProduct(mapped, []);
+  if (t.variants) mapped.variants = t.variants;
+  if (t.finish) mapped.finish = t.finish;
+  if (t.anti_slip) mapped.anti_slip = true;
+  if (t.render) mapped.render = t.render;
+  if ("colour_family" in t) mapped.colour_family = t.colour_family ?? null;
+  return { issues, mapped };
+}
+
+/** Rows of one upload, after mapRow: a piece whose only picture is a technical drawing (a step, a bullnose, a
+ *  trim) takes the surface photo and colour of the matching tile of the same series and colour. */
+export function tidyMapped(rows: Mapped[]) {
+  const notes = new Map<string, string[]>();
+  for (const m of rows) {
+    const t = tidyProduct(m, rows);
+    if (t.variants) m.variants = t.variants;
+    if (t.render) m.render = t.render;
+    if ("colour_family" in t) m.colour_family = t.colour_family ?? null;
+    if (t.notes.length) notes.set(m.serial_id, t.notes);
+  }
+  return notes;
 }
 
 export function checkColumns(fields: string[]) {

@@ -10,9 +10,10 @@ import { useRouter } from "next/navigation";
 import Papa from "papaparse";
 import JSZip from "jszip";
 import { createClient } from "@/lib/supabase/client";
-import { checkColumns, mapRow, type Mapped, type MatrixRow } from "@/lib/ingest";
+import { checkColumns, mapRow, tidyMapped, type Mapped, type MatrixRow } from "@/lib/ingest";
 import { checkCovers, cropBlob, usableBox, type Candidate, type Checked } from "@/lib/coverCheck";
 import { isCloseUp } from "@/lib/variants";
+import { layoutLabel } from "@/lib/layout";
 import { subSource, SOURCE_PDF, SOURCES_JSON, type Sources } from "@/lib/pictureSource";
 
 type Cat = { id: string; title: string; brand: string | null; collection: string | null; year: number | null; status: string; row_count: number; created_at: string; manufacturers: { name: string } | null };
@@ -178,14 +179,14 @@ export default function CataloguesPage() {
       const entryOf = (name: string) => holder.get(name)!.file(new RegExp(`(^|/)${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))[0];
       const verdicts = new Map<string, Checked>(), extra = new Map<string, Blob>();
       if (zip && f.get("checkCovers")) {
-        const want = new Map<string, string>();
+        const want = new Map<string, string>(), sold = new Map<string, string>();
         for (const { mapped: m } of mappedRows) {
           const own = m.variants.flatMap((v) => [v.face, v.sample]).filter((x): x is string => !!x && zipNames.has(x));
           const named = m.images.filter((x) => isCloseUp(x) && zipNames.has(x));
-          (own.length ? own : named.length ? named : m.images.filter((x) => zipNames.has(x)).slice(0, 1)).forEach((x) => { if (!want.has(x)) want.set(x, m.name); });
+          (own.length ? own : named.length ? named : m.images.filter((x) => zipNames.has(x)).slice(0, 1)).forEach((x) => { if (!want.has(x)) { want.set(x, m.name); sold.set(x, layoutLabel(m.layout)); } });
         }
         const cands: Candidate[] = [];
-        for (const [key, name] of want) cands.push({ key, name, blob: await entryOf(key).async("blob") });
+        for (const [key, name] of want) cands.push({ key, name, layout: sold.get(key), blob: await entryOf(key).async("blob") });
         const { verdicts: v, failed } = await checkCovers(cands, (d, t) => setProg(`Claude is checking the tile covers: ${d} of ${t}…`));
         v.forEach((x, k) => verdicts.set(k, x));
         for (const [k, x] of verdicts) {
@@ -217,8 +218,12 @@ export default function CataloguesPage() {
       const taken = new Map(existing.map((p) => [p.serial_id, p.name]));
       const known = new Set(suppliers.map((s) => s.name.toLowerCase()));
       const seen = new Set<string>();
+      if (verdicts.size) mappedRows.forEach(({ mapped, issues }) => applyCovers(mapped, issues, verdicts));
+      // a step, trim or bullnose shown only as a technical drawing takes the surface of its series' tile, so it isn't
+      // drawn white from the page; the reviewer sees which tile it came from
+      const tidied = tidyMapped(mappedRows.map((r) => r.mapped));
       const staged = mappedRows.map(({ raw, mapped, issues }, row_index) => {
-        if (verdicts.size) applyCovers(mapped, issues, verdicts);
+        (tidied.get(mapped.serial_id) ?? []).filter((n) => /^(surface from|white page)/.test(n)).forEach((n) => issues.push(`Only a drawing of this piece: ${n}`));
         if (taken.has(mapped.serial_id)) issues.push(`Serial ID already used by "${taken.get(mapped.serial_id)}"; publishing updates it`);
         if (seen.has(mapped.serial_id)) issues.push("Serial ID repeated in this CSV");
         seen.add(mapped.serial_id);

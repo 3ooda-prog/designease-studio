@@ -10,8 +10,9 @@ import { colours, isCloseUp, primaryImage } from "@/lib/variants";
 import { ProductDialog, type MarketProduct } from "@/components/ProductView";
 import { allRows } from "@/lib/allRows";
 import { fixCovers, type CoverChange } from "@/lib/fixCovers";
+import { patchIsEmpty, tidyProduct, type TidyPatch } from "@/lib/productTidy";
 
-type P = MarketProduct & { is_published: boolean; cover_checked_at: string | null; cover_note: string | null; catalogues: { title: string } | null };
+type P = MarketProduct & { is_published: boolean; cover_checked_at: string | null; cover_note: string | null; catalogues: { title: string } | null; catalogue_id: string | null; colour_family: string | null; anti_slip: boolean };
 
 export default function ProductsPage() {
   const supabase = createClient();
@@ -21,7 +22,7 @@ export default function ProductsPage() {
   const [open, setOpen] = useState<P | null>(null);
 
   const [items, load, setItems] = useLoad(async () =>
-    (await allRows((a, b) => supabase.from("products").select(`${PRODUCT_FIELDS}, cover_checked_at, cover_note, catalogues(title)`).order("serial_id").range(a, b))) as unknown as P[]);
+    (await allRows((a, b) => supabase.from("products").select(`${PRODUCT_FIELDS}, cover_checked_at, cover_note, catalogue_id, colour_family, anti_slip, catalogues(title)`).order("serial_id").range(a, b))) as unknown as P[]);
   const [coverMsg, setCoverMsg] = useState("");
   const [changes, setChanges] = useState<CoverChange[] | null>(null);
 
@@ -41,6 +42,32 @@ export default function ProductsPage() {
       setCoverMsg(`Checked ${r.checked} product${r.checked === 1 ? "" : "s"}; ${r.changes.length} changed.${r.failed ? ` ${r.failed} pictures couldn't be checked (${r.lastError}); run it again later.` : ""}`);
       load();
     } catch (e) { setCoverMsg(`The cover check stopped: ${e instanceof Error ? e.message : e}`); }
+  }
+
+  // Tidies colour data a catalogue import got wrong (see productTidy): the colour family, a colour named after a
+  // finish, a blank finish the name states, and trims drawn as diagrams taking their tile's surface. Shown first,
+  // saved on request; siblings are looked up within each product's own catalogue.
+  const [tidy, setTidy] = useState<{ p: P; t: TidyPatch }[] | null>(null);
+  function planTidy() {
+    const list = items ?? [], byCat = new Map<string, P[]>();
+    list.forEach((p) => { const k = p.catalogue_id ?? ""; byCat.set(k, [...(byCat.get(k) ?? []), p]); });
+    const out = list.map((p) => ({ p, t: tidyProduct({ ...p, colour_family: p.colour_family }, byCat.get(p.catalogue_id ?? "") ?? []) })).filter((x) => !patchIsEmpty(x.t));
+    setCoverMsg(out.length ? "" : "Colours, finishes and families all look right.");
+    setTidy(out.length ? out : null);
+  }
+  async function saveTidy(list: { p: P; t: TidyPatch }[]) {
+    setTidy(null);
+    let done = 0, failed = 0;
+    for (let i = 0; i < list.length; i += 20) {
+      await Promise.all(list.slice(i, i + 20).map(async ({ p, t }) => {
+        const { notes, ...patch } = t; void notes;
+        const { error } = await supabase.from("products").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", p.id);
+        if (error) failed++; else done++;
+      }));
+      setCoverMsg(`Saving: ${done + failed} of ${list.length}…`);
+    }
+    setCoverMsg(`Tidied ${done} product${done === 1 ? "" : "s"}.${failed ? ` ${failed} couldn't be saved; run it again.` : ""}`);
+    load();
   }
 
   const shown = useMemo(() => (items ?? []).filter((p) =>
@@ -65,7 +92,19 @@ export default function ProductsPage() {
           <span className="prog">{shown.length} of {items?.length ?? 0}</span>
           <button type="button" className="btn sm ghostb" onClick={() => ask(false)} disabled={!items}>Check covers</button>
           <button type="button" className="linkb" onClick={() => ask(true)} disabled={!items}>Re-check all</button>
+          <button type="button" className="btn sm ghostb" onClick={planTidy} disabled={!items}>Tidy colours</button>
         </div>
+        {tidy && (
+          <div className="note" style={{ marginBottom: 12 }}>
+            <div className="adm-bar">
+              <span>{tidy.length} product{tidy.length > 1 ? "s" : ""} to tidy: colour families read from hue and the colour&rsquo;s name, colours named after a finish renamed, finishes taken from names, and trims drawn as diagrams given their tile&rsquo;s surface.</span>
+              <button type="button" className="btn sm" onClick={() => saveTidy(tidy)}>Save all</button>
+              <button type="button" className="linkb" onClick={() => setTidy(null)}>Cancel</button>
+            </div>
+            <ul className="iss" style={{ color: "var(--ink-2)", maxHeight: 260, overflow: "auto", marginTop: 8 }}>{tidy.slice(0, 300).map(({ p, t }) => <li key={p.id}><b>{p.serial_id} {p.name}</b>: {t.notes.join("; ")}</li>)}</ul>
+            {tidy.length > 300 && <small>and {tidy.length - 300} more</small>}
+          </div>
+        )}
         {pending && (
           <div className="note adm-bar" style={{ marginBottom: 12 }}>
             <span>Claude will check the covers of {pending.length} published product{pending.length > 1 ? "s" : ""}: staged shots are cropped to the tile, and scenes stop leading the card.</span>

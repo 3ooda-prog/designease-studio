@@ -9,6 +9,9 @@ import { createClient } from "@/lib/supabase/client";
 import type { Mapped, PriceStatus } from "@/lib/ingest";
 import { isCloseUp } from "@/lib/variants";
 import SourceFrame, { type Pic, type Recut } from "./SourceFrame";
+import LayoutEdit from "./LayoutEdit";
+import "./sourceframe.css";
+import { renderLayout, type Layout } from "@/lib/layout";
 
 type Row = { id: string; row_index: number; mapped: Mapped; issues: string[]; status: "pending" | "approved" | "rejected" | "published"; product_id: string | null };
 type Cat = { id: string; title: string; brand: string | null; collection: string | null; year: number | null; status: string; row_count: number; manufacturers: { name: string } | null };
@@ -82,6 +85,16 @@ export default function ReviewCatalogue() {
     const next = { ...row, mapped: change ? { ...row.mapped, ...change } : row.mapped, status: status ?? row.status };
     setRows((rs) => rs.map((r) => (r.id === row.id ? next : r)));
     await supabase.from("ingest_rows").update({ mapped: next.mapped, status: next.status }).eq("id", row.id);
+  }
+
+  // the reviewer corrected what one sellable item is: the row, its 3D numbers and (once published) its product follow
+  async function setLayout(row: Row, layout: Layout) {
+    const render = { ...row.mapped.render, ...renderLayout(layout) };
+    const issues = row.issues.filter((i) => !/^Layout/.test(i));
+    const next = { ...row, mapped: { ...row.mapped, layout, render }, issues };
+    setRows((rs) => rs.map((r) => (r.id === row.id ? next : r)));
+    await supabase.from("ingest_rows").update({ mapped: next.mapped, issues }).eq("id", row.id);
+    if (row.product_id) await supabase.from("products").update({ layout, render, updated_at: new Date().toISOString() }).eq("id", row.product_id);
   }
 
   // the frame view re-cut a picture: the row (and, once published, its product) use the new one
@@ -211,7 +224,8 @@ export default function ReviewCatalogue() {
                     {[...new Map((m.variants ?? []).map((v) => [v.colour, v])).values()].map((v) => <span key={v.key} className={`sw${v.face || v.sample ? "" : " approx"}`} style={{ background: v.hex ?? "var(--sunk)" }} />)}
                     <small>{(m.variants ?? []).length} colours and styles</small></span>}
                 </td>
-                <td><small>{[m.material_type, m.finish.join(", "), m.thickness_mm.length ? `${m.thickness_mm.join(", ")} mm` : null].filter(Boolean).join(" · ")}</small><small>{m.size_options.join(", ")}</small><small>{m.country_of_origin ?? m.origin ?? ""}</small></td>
+                <td><small>{[m.material_type, m.finish.join(", "), m.thickness_mm.length ? `${m.thickness_mm.join(", ")} mm` : null].filter(Boolean).join(" · ")}</small><small>{m.size_options.join(", ")}</small><small>{m.country_of_origin ?? m.origin ?? ""}</small>
+                  <LayoutEdit m={m} onChange={(l) => setLayout(r, l)} /></td>
                 <td>
                   <div className="adm-bar">
                     <input type="number" step="0.001" min="0" value={m.price ?? ""} disabled={locked} aria-label="Price"

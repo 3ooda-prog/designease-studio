@@ -4,13 +4,16 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { tileCanvas } from "@/lib/tileFit";
 
 // A tile at its true size and thickness: the catalogue's close-up on its face, the body colour on its edges, an
 // unglazed back, and a surface that shines as its finish does. It can turn on its own, or be shown where it would
 // go (a floor, a wall, a ceiling, a desk or worktop) under the light of the room: daylight, warm, cool or evening.
-// Several tiles are set with grout, the photo turned and flipped tile to tile as real tiling varies.
+// Several tiles are set with grout, the photo turned and flipped tile to tile as real tiling varies. The photo is
+// fitted to one tile first (see tileFit): turned to lie as the size is listed, page margins trimmed, and from a laid
+// sample the middle tile only.
 
-export type TileSpec = { image: string | null; widthCm: number; heightCm: number; thicknessMm: number; finish: string; base: string | null };
+export type TileSpec = { image: string | null; sampleTiles?: [number, number] | null; widthCm: number; heightCm: number; thicknessMm: number; finish: string; base: string | null };
 export type TilePlace = "turn" | "floor" | "wall" | "ceiling" | "worktop";
 export type TileLight = "day" | "warm" | "cool" | "evening";
 export const PLACE_LABEL: Record<TilePlace, string> = { turn: "Turning", floor: "Floor", wall: "Wall", ceiling: "Ceiling", worktop: "Desk or worktop" };
@@ -46,6 +49,7 @@ export function parseSize(s: string | undefined): [number, number] | null {
 
 export default function Tile3D({ spec, place = "turn", light = "day" }: { spec: TileSpec; place?: TilePlace; light?: TileLight }) {
   const box = useRef<HTMLDivElement>(null);
+  const tilesKey = spec.sampleTiles ? spec.sampleTiles.join("x") : "";
 
   useEffect(() => {
     const host = box.current!;
@@ -72,21 +76,31 @@ export default function Tile3D({ spec, place = "turn", light = "day" }: { spec: 
     const body = new THREE.Color(spec.base && /^#[0-9a-f]{6}$/i.test(spec.base) ? spec.base : "#D8D2C8");
     const edgeM = new THREE.MeshStandardMaterial({ color: body.clone().multiplyScalar(0.92), roughness: 0.75 });
     const backM = new THREE.MeshStandardMaterial({ color: new THREE.Color("#C9C1B4").lerp(body, 0.3), roughness: 0.95 });
-    const faceM = new THREE.MeshPhysicalMaterial({ color: spec.image ? 0xffffff : body, roughness, clearcoat, clearcoatRoughness: 0.08, envMapIntensity: 1 });
+    // the body colour shows until the photo has loaded, and stays if it can't be loaded, never a blank white face
+    const faceM = new THREE.MeshPhysicalMaterial({ color: body, roughness, clearcoat, clearcoatRoughness: 0.08, envMapIntensity: 1 });
     const textures: THREE.Texture[] = [];
+    // the photo is loaded once and fitted to one tile; each face takes its own copy, turned or flipped
+    const waiting: ((c: HTMLCanvasElement) => void)[] = [];
+    let fitted: HTMLCanvasElement | null = null, gone = false;
+    if (spec.image) {
+      const img = new Image(); img.crossOrigin = "anonymous";
+      img.onload = () => { if (gone) return; fitted = tileCanvas(img, w, h, spec.sampleTiles); waiting.splice(0).forEach((f) => f(fitted!)); };
+      img.src = spec.image;
+    }
     // the photo covers a face of pw by ph metres without stretching: cropped from its middle
     const faceFor = (pw: number, ph: number, rot: number, flip: boolean) => {
       if (!spec.image) return faceM;
       const m = faceM.clone();
-      new THREE.TextureLoader().setCrossOrigin("anonymous").load(spec.image, (tx) => {
+      const put = (c: HTMLCanvasElement) => {
+        const tx = new THREE.CanvasTexture(c);
         tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = R.capabilities.getMaxAnisotropy();
-        const img = tx.image as { width: number; height: number };
-        const faceA = pw / ph, imgA = img.width / img.height;
+        const faceA = pw / ph, imgA = c.width / c.height;
         tx.center.set(0.5, 0.5);
         if (imgA > faceA) tx.repeat.set(faceA / imgA, 1); else tx.repeat.set(1, imgA / faceA);
         tx.rotation = rot; if (flip) tx.repeat.x *= -1;
-        m.map = tx; m.needsUpdate = true; textures.push(tx);
-      });
+        m.map = tx; m.color.set(0xffffff); m.needsUpdate = true; textures.push(tx);
+      };
+      if (fitted) put(fitted); else waiting.push(put);
       return m;
     };
     // a box whose top is the face; its six sides come in the order +x, -x, +y (face), -y (back), +z, -z
@@ -173,12 +187,13 @@ export default function Tile3D({ spec, place = "turn", light = "day" }: { spec: 
     };
     raf = requestAnimationFrame(tick);
     return () => {
-      cancelAnimationFrame(raf); ro.disconnect(); ctl.dispose();
+      gone = true; cancelAnimationFrame(raf); ro.disconnect(); ctl.dispose();
       textures.forEach((x) => x.dispose()); envRT.dispose(); pm.dispose();
       scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); const mt = m.material as THREE.Material | THREE.Material[] | undefined; (Array.isArray(mt) ? mt : mt ? [mt] : []).forEach((x) => x.dispose()); });
       R.dispose(); R.forceContextLoss(); host.replaceChildren();
     };
-  }, [spec.image, spec.widthCm, spec.heightCm, spec.thicknessMm, spec.finish, spec.base, place, light]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- sampleTiles is read through tilesKey
+  }, [spec.image, tilesKey, spec.widthCm, spec.heightCm, spec.thicknessMm, spec.finish, spec.base, place, light]);
 
   return <div className="tile3d" ref={box} role="img" aria-label={`3D view of the tile, ${spec.widthCm} by ${spec.heightCm} cm, ${spec.thicknessMm} mm thick, ${spec.finish}, ${PLACE_LABEL[place].toLowerCase()}, ${LIGHT_LABEL[light].toLowerCase()} light. Drag to turn it.`} />;
 }

@@ -212,6 +212,8 @@ export function mergeFound(into: Map<string, FoundProduct>, incoming: FoundProdu
     const k = p.name.trim().toLowerCase(), have = into.get(k);
     if (!have) { into.set(k, { ...p, variants: p.variants.map((v) => ({ ...v })) }); continue; }
     have.rooms = [...new Set([...have.rooms, ...p.rooms])];
+    if (!have.layout && p.layout) have.layout = p.layout;
+    else if (have.layout && p.layout) { have.layout.laying_patterns = [...new Set([...have.layout.laying_patterns, ...p.layout.laying_patterns])]; have.layout.handed ||= p.layout.handed; if (!have.layout.piece_size) have.layout.piece_size = p.layout.piece_size; if (!have.layout.pieces_per_sheet) have.layout.pieces_per_sheet = p.layout.pieces_per_sheet; }
     for (const f of ["description", "material_type", "slip_rating", "edge_rating", "origin", "country_of_origin", "brand", "price", "packaging"] as const) if (!have[f] && p[f]) have[f] = p[f];
     have.sizes.push(...p.sizes.filter((s) => !have.sizes.some((h) => h.size === s.size && h.thickness_mm === s.thickness_mm && h.finish === s.finish)));
     for (const v of p.variants) {
@@ -223,6 +225,16 @@ export function mergeFound(into: Map<string, FoundProduct>, incoming: FoundProdu
       if (!hv.hex_hint) hv.hex_hint = v.hex_hint;
     }
   }
+}
+
+// a mosaic's sizes name the sheet and the chip on it, "31x31(5x5chips)", so the size list says what is sold
+function sheetSizes(p: FoundProduct) {
+  const l = p.layout;
+  if (l?.unit !== "sheet" || !l.piece_size) return null;
+  const split = (s: string) => s.split(/[/;,|]| or /).map((t) => t.replace(/×/g, "x").replace(/\s+/g, "").replace(/cm$/i, "")).filter((t) => /\d\s*x\s*\d/i.test(t));
+  const items = split(l.item_size), pieces = split(l.piece_size);
+  if (!items.length || items.length !== pieces.length) return null;
+  return items.map((it, i) => `${it}(${pieces[i]}chips)`).join("; ");
 }
 
 type Crop = { blob: Blob; w: number; h: number; colours: { base: string; vein: string }; src?: Source };
@@ -272,9 +284,10 @@ export function buildRows(found: FoundProduct[], opts: { brand: string; collecti
       "Packaging": p.packaging,
       "Color Variant Details": swatches.join("; "),
       "Image Uploads": imgs.join("; "), "Certifications": p.certifications.join("; "), "Sustainability Tags": p.sustainability_tags.join("; "),
-      "Size Options": uniq(p.sizes.map((s) => s.size.replace(/×/g, "x").replace(/\s+/g, ""))).join("; "), "Supplier": "",
+      "Size Options": sheetSizes(p) ?? uniq(p.sizes.map((s) => s.size.replace(/×/g, "x").replace(/\s+/g, ""))).join("; "), "Supplier": "",
       "Variants": JSON.stringify({ variants, rooms: productRooms }),
+      "Layout": p.layout ? JSON.stringify(p.layout) : "",
     });
   });
-  return { rows, files, columns: [...TEMPLATE_COLUMNS, "Variants"] as readonly string[], prefix };
+  return { rows, files, columns: [...TEMPLATE_COLUMNS, "Variants", "Layout"] as readonly string[], prefix };
 }

@@ -19,7 +19,7 @@ async function thumb(blob: Blob) {
   return c.toDataURL("image/jpeg", 0.8).split(",")[1];
 }
 
-export type Candidate = { key: string; name: string; blob: Blob };
+export type Candidate = { key: string; name: string; blob: Blob; layout?: string };
 export type Checked = CoverVerdict & { key: string };
 
 // Returns one verdict per candidate; a candidate whose batch fails comes back undefined (left as it was).
@@ -29,7 +29,7 @@ export async function checkCovers(list: Candidate[], onProgress?: (done: number,
   for (let i = 0; i < list.length; i += PER_CALL) batches.push(list.slice(i, i + PER_CALL));
   let done = 0, failed = 0, lastError = "";
   const run = async (batch: Candidate[]) => {
-    const images: CoverItem[] = await Promise.all(batch.map(async (c, i) => ({ id: i + 1, name: c.name, jpeg: await thumb(c.blob) })));
+    const images: CoverItem[] = await Promise.all(batch.map(async (c, i) => ({ id: i + 1, name: c.name, layout: c.layout, jpeg: await thumb(c.blob) })));
     for (let attempt = 0; attempt < 3; attempt++) {
       const r = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ images }) });
       const j = await r.json().catch(() => ({ error: `Server error ${r.status}` }));

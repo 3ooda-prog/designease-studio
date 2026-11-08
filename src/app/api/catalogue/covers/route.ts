@@ -17,7 +17,7 @@ export async function POST(request: Request) {
   if (!images?.length) return Response.json({ pictures: [] });
   const content: Anthropic.Beta.BetaContentBlockParam[] = [];
   for (const im of images.slice(0, 16)) {
-    content.push({ type: "text", text: `Picture #${im.id}, product "${im.name}":` });
+    content.push({ type: "text", text: `Picture #${im.id}, product "${im.name}"${im.layout ? `, sold as: ${im.layout}` : ""}:` });
     content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: im.jpeg } });
   }
   content.push({ type: "text", text: "Check every picture." });

@@ -30,3 +30,12 @@ dialog.sf::backdrop { background: rgba(20, 19, 17, .55); }
 button.thumbb { padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 4px; }
 button.thumbb:focus-visible { outline: 2px solid var(--leather); outline-offset: 2px; }
 @media (max-width: 640px) { .sf-head, .sf-body, .sf-foot, .sf-pics { padding-left: 16px; padding-right: 16px; } }
+/* what one sellable item is, and how it is laid: a line in the review table that opens to edit */
+details.lay { margin-top: 6px; }
+details.lay summary { cursor: pointer; list-style: none; color: var(--leather); }
+details.lay summary::-webkit-details-marker { display: none; }
+details.lay summary small { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
+.lay-f { display: grid; gap: 6px; margin-top: 6px; min-width: 220px; }
+.lay-f label { display: grid; gap: 2px; font-size: 12px; color: var(--ink-2); }
+.lay-f label.chk span { display: flex; align-items: center; gap: 6px; }
+.lay-f select, .lay-f input:not([type]) { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); }

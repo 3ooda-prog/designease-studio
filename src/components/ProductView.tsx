@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { borrowFrom, colours, isCloseUp, primaryImage, sortVariants, tintImage, type Variant } from "@/lib/variants";
 import { drawFace, hexFromName } from "@/lib/tileFace";
+import { layoutLabel, PATTERN_LABEL, type Layout } from "@/lib/layout";
 import Tile3D, { LIGHT_LABEL, parseSize, PLACE_LABEL, type TileLight, type TilePlace } from "./Tile3D";
 import "./product.css";
 
@@ -11,7 +12,7 @@ export type MarketProduct = {
   finish: string[]; thickness_mm: number[]; size_options: string[]; slip_rating: string | null; edge_rating: string | null;
   price: number | null; price_unit: string; price_status: "confirmed" | "estimated" | "tbc"; brand: string | null; origin: string | null;
   country_of_origin: string | null; packaging: string | null; certifications: string[]; images: string[]; variants: Variant[];
-  render: { base?: string; hex?: string } | null; is_published?: boolean;
+  render: { base?: string; hex?: string } | null; is_published?: boolean; layout?: Layout | null;
 };
 
 const PRICE_LABEL = { confirmed: "Confirmed", estimated: "Estimated", tbc: "Price TBC" };
@@ -131,9 +132,13 @@ function DialogBody({ p, initial, onClose }: { p: MarketProduct; initial?: strin
   const [thick, setThick] = useState(p.thickness_mm[0] ?? 10);
   const [finish, setFinish] = useState(p.finish[0] ?? "Matt");
   const cm = sizeList.find((x) => x.s === size)?.cm;
-  const face3d = src && !tiled ? src : null;
+  // a laid sample goes to 3D too, with its tile count so one tile can be cut from it; a drawn illustration shows
+  // several tiles, so the 3D face takes the colour instead
+  const face3d = src && !drawn ? src : null;
+  const lent = v ? borrowFrom(v, p.variants) ?? v : null;
+  const sampleTiles = tiled ? lent?.sample_tiles ?? null : null;
   // the 3D view redraws only when one of these values changes, so a fresh object each render is fine
-  const spec = cm ? { image: face3d, widthCm: cm[0], heightCm: cm[1], thicknessMm: thick, finish, base: v?.hex ?? p.render?.base ?? null } : null;
+  const spec = cm ? { image: face3d, sampleTiles, widthCm: cm[0], heightCm: cm[1], thicknessMm: thick, finish, base: v?.hex ?? p.render?.base ?? null } : null;
 
   return (
     <div className="pd-in">
@@ -196,6 +201,8 @@ function DialogBody({ p, initial, onClose }: { p: MarketProduct; initial?: strin
         <dl className="pd-specs">
           {p.material_type && <><dt>Material</dt><dd>{p.material_type}</dd></>}
           {p.finish.length > 0 && <><dt>Finish</dt><dd>{p.finish.join(", ")}</dd></>}
+          {p.layout && <><dt>Sold as</dt><dd>{layoutLabel({ ...p.layout, laying_patterns: [] })}</dd></>}
+          {p.layout && p.layout.laying_patterns.length > 0 && <><dt>Can be laid</dt><dd>{p.layout.laying_patterns.map((x) => PATTERN_LABEL[x]).join(", ")}</dd></>}
           {sizes && <><dt>Sizes</dt><dd>{sizes}</dd></>}
           {p.thickness_mm.length > 0 && <><dt>Thickness</dt><dd>{p.thickness_mm.join(", ")} mm</dd></>}
           {p.slip_rating && <><dt>Slip rating</dt><dd>{p.slip_rating}</dd></>}

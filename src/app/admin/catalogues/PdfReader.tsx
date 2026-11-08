@@ -6,6 +6,7 @@ import JSZip from "jszip";
 import { createClient } from "@/lib/supabase/client";
 import { checkCovers, cropBlob, usableBox } from "@/lib/coverCheck";
 import { allRows } from "@/lib/allRows";
+import { inferLayout, layoutLabel, normaliseLayout } from "@/lib/layout";
 import type { PageInfo, Picture } from "@/lib/pdfCatalogue";
 import type { CatalogueMeta, FoundProduct } from "@/lib/cataloguePrompt";
 
@@ -114,9 +115,13 @@ export default function PdfReader({ onUse, endpoint = "/api/catalogue/parse" }: 
 
       // every colour's cover must be the tile itself: Claude checks each chosen close-up, staged shots are cut
       // down to the clean surface, and scenes or wrong pictures stop being covers
-      const cands = new Map<number, string>();
-      found.forEach((p) => p.variants.forEach((v) => [v.face, v.sample].forEach((x) => { if (x > 0 && crops.has(x) && !cands.has(x)) cands.set(x, `${p.name} ${v.colour}`); })));
-      const { verdicts, failed } = await checkCovers([...cands].map(([x, name]) => ({ key: String(x), name, blob: crops.get(x)!.blob })),
+      const cands = new Map<number, string>(), sold = new Map<number, string>();
+      found.forEach((p) => {
+        const guess = inferLayout({ name: p.name, description: p.description, material: p.material_type, sizes: p.sizes.map((s) => s.size), priceUnit: p.price_unit });
+        const label = layoutLabel(p.layout ? normaliseLayout(p.layout, guess.layout) : guess.layout);
+        p.variants.forEach((v) => [v.face, v.sample].forEach((x) => { if (x > 0 && crops.has(x) && !cands.has(x)) { cands.set(x, `${p.name} ${v.colour}`); sold.set(x, label); } }));
+      });
+      const { verdicts, failed } = await checkCovers([...cands].map(([x, name]) => ({ key: String(x), name, layout: sold.get(x), blob: crops.get(x)!.blob })),
         (d, t) => setStep(`Claude is checking the tile close-ups: ${d} of ${t}…`));
       let cropped = 0, rejected = 0;
       for (const [k, v] of verdicts) {
