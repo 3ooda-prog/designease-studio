@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { choosePages } from "@/lib/pagePick";
 import { massing, ROOM_TYPES } from "@/lib/rooms";
 import { alignStoreys, fitPlot } from "@/lib/fitPlot";
-import { snapStoreys, buildingFrom } from "@/lib/cleanPlan";
+import { snapStoreys, buildingFrom, composeFacade, storeyLevels, garageToRoad, type Block, type ElevationRead, type FacadeOpening } from "@/lib/cleanPlan";
 import { onWall, newId, type InteriorSetup, type Opening, type OpeningKind } from "@/lib/openings";
 import { applyFinishes, earlierNote, finishesContext, marketShortlist, mergeFinishes, FINISH_DOCS, FINISHES_SYSTEM, FINISHES_SCHEMA, type ApplyResult, type Finish } from "@/lib/finishes";
 
@@ -24,7 +24,8 @@ export const SYSTEM = `You read documents uploaded to a home or interior design 
 - plot: only when the document prints the plot's boundary dimensions (a deed map or survey drawing). Give the corner points in metres in drawing order, starting at [0,0], x to the east and y to the south as drawn, from the printed side lengths; and for each side from the first point to the next, whether it faces a road, a neighbour or a shared wall, with its label (road number or parcel number). Empty lists when not printed.
 - plot_on_plan: only from a ground floor plan or site plan that draws the plot boundary around the building. Give the boundary's corner points in the SAME metres frame as the floors' rooms (from the same top-left outer corner of the building, x right, y down as drawn), in order round the plot, and for each side from one point to the next whether it faces a road, a neighbour or a shared wall. Read the boundary as drawn on that sheet, never from another sheet. Empty lists when the plan doesn't draw the plot.
 - levels: finished floor levels in metres when elevations or sections print them (ground first), with storey heights.
-- floors: only from floor plan drawings that show rooms or labelled spaces (not 3D views, ceiling or power plans). One entry per storey drawn (ground floor, mezzanine, first floor...), with its name as drawn, its finished level in metres (0 for ground when not printed) and its floor-to-ceiling height when a section or note prints it (else 0). For each room or labelled space give a rectangle in metres: x0 to x1 left to right, y0 to y1 top to bottom as drawn, measured from the top-left outer corner of the building or unit, with the same origin on every storey so they stack. Take sizes from printed dimensions first, then the scale bar or stated scale, then door widths (about 0.9 m) and furniture to judge scale. Rooms should meet at shared walls without overlapping; an L-shaped room is two rectangles with the same name. An open void or double-height space seen from an upper storey is type void. Empty list when no floor plan is shown.
+- elevations: only from elevation drawings of the building (front, rear, side elevations; not sections or 3D views). One entry per elevation drawn, with its name as drawn; plan_side: which side of the floor plans it shows (top, bottom, left or right as the plans are drawn) only when this document also has the plans or the sheet says so, else unknown; width_m: the building's width on it from its left outer corner to its right outer corner (leave out boundary walls); garage_door and main_entrance: whether the garage door or the main entrance is on it. Then EVERY window, door, glazed door and garage door on it: storey (0 for the ground floor, 1 for the next, the roof's stair room last), kind, x0 and x1 in metres from the building's left outer corner as drawn, and sill and head heights in metres above that storey's finished floor. Take positions from printed dimensions first, then the scale bar or stated scale, then the storey heights.
+- floors: only from floor plan drawings that show rooms or labelled spaces (not 3D views, ceiling or power plans). One entry per storey drawn (ground floor, mezzanine, first floor...), with its name as drawn, its finished level in metres (0 for ground when not printed) and its floor-to-ceiling height when a section or note prints it (else 0). For each room or labelled space give a rectangle in metres: x0 to x1 left to right, y0 to y1 top to bottom as drawn, measured from the top-left outer corner of the building or unit, with the same origin on every storey so they stack. Take sizes from printed dimensions first, then the scale bar or stated scale, then door widths (about 0.9 m) and furniture to judge scale. Rooms should meet at shared walls without overlapping; an L-shaped room is two rectangles with the same name. An open void or double-height space seen from an upper storey is type void. A roof plan that shows a stair room, lift room or other roofed room on the roof is a storey too: name it Roof and trace only those roofed rooms (not the open roof, which is left out). Empty list when no floor plan is shown.
   Room checklist, for every floor plan: first read any room schedule, legend or numbered key printed on the sheet (for example a "No. / Space / Function" table) and the labels on the plan. Then list the enclosed rooms first (toilets and WCs, stores, kitchens and pantries, plant or electrical rooms, offices, bedrooms, any room walled all round with a door), checking every one in the schedule and every small walled room with fixtures (WC pan, basin, shower) appears; then the open zones of open-plan areas (seating, display, reception, circulation). Mark enclosed true for a room walled all round, false for a zone in an open space. Small rooms are easy to miss among furniture symbols: look again before answering. Site plans often show outdoor spaces too: give them their own type with enclosed false (pool for a swimming or plunge pool, terrace for decks, patios, BBQ and outdoor dining, garden for lawns and planting, parking for open car parking and driveways; garage only for a walled or roofed garage; an open path is terrace).
   Openings: for each storey, also list EVERY door, window and run of glazing in the outer walls of the building or unit, each as a segment in the same metres frame (x0,y0 to x1,y1 along the wall, its width the opening's width): a door where the plan shows a door leaf or swing in an outer wall, a window where it shows a window (thin parallel lines or a break in the wall's hatching), shopfront for a run of full-height or sliding glazing (onto a garden, terrace or balcony as well as a street), opening for the garage door and any gap with no door. Go round each storey's whole outline wall by wall: most rooms on an outer wall have at least one window, so a storey with only one or two openings has usually been missed. Leave out doors between rooms inside the building.
 - surroundings: only for a unit in a larger building (a shop in a row or a mall, a flat on a floor): the neighbouring units, parking, roads, passages and corridors next to it, each with the side it is on. Empty otherwise.
@@ -39,6 +40,8 @@ export const SCHEMA = obj({
   plot: obj({ points: { type: "array", items: { type: "array", items: num } }, sides: { type: "array", items: obj({ kind: { type: "string", enum: ["road", "neighbour", "shared"] }, label: str }) } }),
   plot_on_plan: obj({ points: { type: "array", items: { type: "array", items: num } }, sides: { type: "array", items: obj({ kind: { type: "string", enum: ["road", "neighbour", "shared"] } }) } }),
   levels: obj({ bases: { type: "array", items: num }, heights: { type: "array", items: num } }),
+  elevations: { type: "array", items: obj({ name: str, plan_side: { type: "string", enum: ["top", "bottom", "left", "right", "unknown"] }, width_m: num, garage_door: { type: "boolean" }, main_entrance: { type: "boolean" },
+    openings: { type: "array", items: obj({ storey: num, kind: { type: "string", enum: ["window", "door", "glassdoor", "garage", "opening"] }, x0: num, x1: num, sill: num, head: num }) } }) },
   surroundings: { type: "array", items: obj({ name: str, kind: { type: "string", enum: ["unit", "parking", "road", "passage", "corridor", "open", "other"] }, side: { type: "string", enum: ["top", "bottom", "left", "right"] } }) },
   floors: { type: "array", items: obj({ name: str, level_m: num, height_m: num, rooms: { type: "array", items: obj({ name: str, type: { type: "string", enum: ROOM_TYPES }, enclosed: { type: "boolean" }, x0: num, x1: num, y0: num, y1: num }) },
     openings: { type: "array", items: obj({ kind: { type: "string", enum: ["door", "window", "shopfront", "opening"] }, x0: num, y0: num, x1: num, y1: num }) } }) },
@@ -50,6 +53,7 @@ type Read = {
   plot: { points: number[][]; sides: { kind: "road" | "neighbour" | "shared"; label: string }[] };
   plot_on_plan?: { points: number[][]; sides: { kind: "road" | "neighbour" | "shared" }[] };
   levels: { bases: number[]; heights: number[] };
+  elevations?: ElevationRead[];
   floors: FloorRead[];
   surroundings?: { name: string; kind: string; side: "top" | "bottom" | "left" | "right" }[];
   finishes?: Finish[];
@@ -268,7 +272,7 @@ File name: ${name}. List the room finishes on these pages.`)).finishes ?? [];
   await supabase.from("documents").update({
     ...(first ? { title: read.title || doc.title, ref: read.summary || name, need_key: type, phase: type && PHASE_OF[type] != null ? PHASE_OF[type] : undefined } : {}),
     facts: facts.length ? facts : null, status: "have", src: "upload",
-    extracted: first ? read : { ...prior, ...read, title: prior?.title || read.title, doc_type: prior?.doc_type ?? read.doc_type, floors: floorsRead, finishes: finishesRead },
+    extracted: first ? read : { ...prior, ...read, title: prior?.title || read.title, doc_type: prior?.doc_type ?? read.doc_type, floors: floorsRead, finishes: finishesRead, elevations: [...(prior?.elevations ?? []), ...(read.elevations ?? [])] },
     read_at: last ? new Date().toISOString() : null, read_error: note || null,
   }).eq("id", doc.id);
 
@@ -287,7 +291,7 @@ File name: ${name}. List the room finishes on these pages.`)).finishes ?? [];
   return { ok: true, title: first ? read.title : prior?.title || read.title, type, filled, part, parts, done: last, finishes };
 }
 
-type Site = { plot?: number[][]; edges?: unknown[]; floors?: unknown[]; levels?: { bases: number[]; heights: number[]; slab: number }; planFrom?: string; facadeFrom?: string;
+type Site = { plot?: number[][]; edges?: unknown[]; floors?: unknown[]; levels?: { bases: number[]; heights: number[]; slab: number }; planFrom?: string; facadeFrom?: string; facadePlan?: FacadeOpening[]; elevations?: Record<string, ElevationRead[]>;
   survey?: { points: number[][]; sides: { kind: string; label?: string }[]; from: string }; planPlot?: { points: number[][]; sides: { kind: string }[]; from: string }; [k: string]: unknown };
 type PlanRooms = Record<string, { level?: string; rooms: { r: number[]; type: string }[] }>;
 
@@ -357,9 +361,10 @@ export async function applyRead(supabase: SupabaseClient, projectId: string, doc
     site = {
       openings: [], balconies: [], boundaryH: 0.6, ...site,
       // windows, doors and balconies come with the drawings, unless a person set the facade by hand
-      ...(site.facadeFrom === "hand" ? {} : { openings: built.facade, balconies: built.balconies }),
+      ...(site.facadeFrom === "hand" ? {} : { facadePlan: built.facade, balconies: built.balconies }),
       floors: built.floors, landscape: { ...((site.landscape ?? {}) as object), pool: undefined, paving: undefined, ...built.landscape },
-      levels: read.levels.bases.length >= built.floors.length ? { bases: read.levels.bases, heights: read.levels.heights.length ? read.levels.heights : built.levels.heights, slab: 0.3 } : built.levels,
+      // levels from a section or elevation when they cover every storey; else the plans' own
+      levels: read.levels.bases.length >= built.floors.length ? storeyLevels(read.levels.bases, read.levels.heights, built.floors.length) : site.levels && site.levels.bases.length >= built.floors.length ? storeyLevels(site.levels.bases, site.levels.heights, built.floors.length) : built.levels,
       planFrom: docId,
       planPlot: drawn.length >= 3 ? { points: drawn, sides: read.plot_on_plan?.sides ?? [], from: docId } : undefined,
     };
@@ -373,10 +378,29 @@ export async function applyRead(supabase: SupabaseClient, projectId: string, doc
     layers.push({ layer: "rooms", status: "traced", source: src, note: "Rooms traced by Claude from the floor plans. Check sizes against the drawings." });
     layers.push({ layer: "floors", status: "traced", source: src, note: `${built.floors.length} storey${built.floors.length > 1 ? "s" : ""} from the floor plans.` });
   } else if (read.levels.bases.length && site.floors?.length) {
-    site = { ...site, levels: { bases: read.levels.bases, heights: read.levels.heights.length ? read.levels.heights : site.levels?.heights ?? [], slab: 0.3 } };
+    const n = site.floors.length;
+    site = { ...site, levels: read.levels.bases.length >= n ? storeyLevels(read.levels.bases, read.levels.heights, n) : { bases: read.levels.bases, heights: read.levels.heights.length ? read.levels.heights : site.levels?.heights ?? [], slab: 0.3 } };
     changed = true;
-    layers.push({ layer: "levels", status: "traced", source: src, note: null });
+    layers.push({ layer: "levels", status: "traced", source: src, note: site.levels ? `Floors at ${site.levels.bases.map((b) => `+${b.toFixed(2)}`).join(", ")}; clear heights ${site.levels.heights.join(", ")} m.` : null });
   }
+
+  // elevations give each side its windows and doors with their real heights; the facade is put together from every
+  // elevation read so far, with the plans' openings on the sides no elevation shows
+  if (read.elevations?.length) { site = { ...site, elevations: { ...(site.elevations ?? {}), [docId]: read.elevations } }; changed = true; }
+  const facade = () => {
+    if (site.facadeFrom === "hand" || !site.floors?.length) return;
+    const elevs = Object.values(site.elevations ?? {}).flat();
+    const { openings, fromElevations } = composeFacade(site.floors as Block[][], site.facadePlan ?? [], elevs, site.levels?.heights ?? []);
+    site = { ...site, openings };
+    const all = ["top", "bottom", "left", "right"];
+    const missing = all.filter((s) => !fromElevations.includes(s as never));
+    layers.push({
+      layer: "openings", status: openings.length ? "traced" : "missing", source: src,
+      note: fromElevations.length
+        ? `${openings.length} windows and doors; ${fromElevations.join(", ")} from the elevations${missing.length ? `, ${missing.join(", ")} from the plans only (no elevation read for ${missing.length > 1 ? "those sides" : "that side"})` : ""}.`
+        : openings.length ? `${openings.length} windows and doors from the floor plans; no elevation read yet, so sills and heads are typical ones.` : "No windows read yet: upload the elevations.",
+    });
+  };
 
   // the plot follows the best source so far, unless a person confirmed it
   if (changed) {
@@ -386,9 +410,12 @@ export async function applyRead(supabase: SupabaseClient, projectId: string, doc
     if (placed) {
       site = { boundaryH: 2.1, openings: [], balconies: [], landscape: {}, ...site, plot: placed.plot, edges: placed.edges, levels: site.levels ?? { bases: [0.45], heights: [3.2], slab: 0.3 }, floors: site.floors ?? [] };
       if (placed.status !== "estimated" && (site.boundaryH as number) < 1) site = { ...site, boundaryH: 2.1 };
+      // with the plot settled, the garage door faces a road
+      if (placed.status !== "estimated" && site.floors?.length) site = { ...site, floors: garageToRoad(site.floors as Block[][], placed.plot, placed.edges as { kind?: string }[]) };
       if (!site.floors?.length && project.model_mode !== "Full model") patch.model_mode = "Land only";
       layers.push({ layer: "plot", status: placed.status, source: src, note: placed.note });
     }
+    facade();
     patch.site = site;
   }
   if (r.land_class) layers.push({ layer: "zone", status: official ? "confirmed" : "traced", source: src, note: r.land_class });

@@ -220,13 +220,138 @@ export function buildingFrom(storeys: StoreyLike[], heights: number[]) {
       const y: [number, number] = o.kind === "window" ? [0.9, r2(Math.max(2.1, Math.min(h - 0.5, 2.7)))] : o.kind === "door" ? [0, 2.4] : [0, r2(Math.max(2.4, h - 0.4))];
       openings.push({ c: lineOf(at.b, at.side), f, side: at.side, at: at.at, y, ...(t ? { t } : {}) });
     }
-    // balconies on upper storeys: a balcony, or a terrace that isn't on the roof of the storey below
+    // balconies: a balcony or terrace on an upper storey that sticks out past the storey below (one on the roof below is a roof terrace, edged by the parapet)
     if (f > 0) for (const r of storeys[f].rooms) {
       if (r.type !== "balcony" && r.type !== "terrace") continue;
       const cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
       const onRoof = floors[f - 1].some((b) => cx > b.r[0] && cx < b.r[1] && cy > b.r[2] && cy < b.r[3]);
-      if (r.type === "balcony" || !onRoof) balconies.push({ r: [r.x0, r.x1, r.y0, r.y1].map(r2) as Rect, floor: f });
+      if (!onRoof) balconies.push({ r: [r.x0, r.x1, r.y0, r.y1].map(r2) as Rect, floor: f });
     }
   });
   return { floors, openings, balconies };
+}
+
+// ---- elevations: the windows and doors of each side with their real heights ----
+
+/** One elevation as read from a drawing: which side of the plans it shows (when the sheet says), its width, whether
+ *  the garage door or main entrance is on it, and every opening per storey, measured from its left end as drawn. */
+export type ElevationRead = {
+  name: string; plan_side: Side | "unknown"; width_m: number; garage_door: boolean; main_entrance: boolean;
+  openings: { storey: number; kind: string; x0: number; x1: number; sill: number; head: number }[];
+};
+
+const SIDES: Side[] = ["top", "bottom", "left", "right"];
+const OPPOSITE: Record<Side, Side> = { top: "bottom", bottom: "top", left: "right", right: "left" };
+// standing outside the front and facing it, the side on your right hand
+const RIGHT_OF: Record<Side, Side> = { bottom: "right", left: "bottom", top: "left", right: "top" };
+const garageSideOf = (floors: Block[][]) => (floors[0] ?? []).flatMap((b) => SIDES.filter((s) => b[s] === "garage"))[0] ?? null;
+
+/** Which side of the plans each elevation shows: as the sheet says, else the garage door's side, else by its name
+ *  (front, rear, left, right) from the front, else by its width against the building's width and depth. */
+export function elevationSides(floors: Block[][], elevations: ElevationRead[]): (Side | null)[] {
+  const all = floors.flat();
+  if (!all.length) return elevations.map(() => null);
+  const W = Math.max(...all.map((b) => b.r[1])) - Math.min(...all.map((b) => b.r[0]));
+  const D = Math.max(...all.map((b) => b.r[3])) - Math.min(...all.map((b) => b.r[2]));
+  const garageSide = garageSideOf(floors);
+  const known = (e?: ElevationRead) => (e && e.plan_side !== "unknown" ? e.plan_side : null);
+  const front: Side = garageSide ?? known(elevations.find((e) => /front/i.test(e.name))) ?? known(elevations.find((e) => e.main_entrance)) ?? "bottom";
+  const used = new Set<Side>();
+  const out = elevations.map((e) => {
+    let s: Side | null = known(e);
+    if (!s && e.garage_door && garageSide) s = garageSide;
+    if (!s && /front|entrance|main/i.test(e.name)) s = front;
+    else if (!s && /rear|back/i.test(e.name)) s = OPPOSITE[front];
+    else if (!s && /right/i.test(e.name)) s = RIGHT_OF[front];
+    else if (!s && /left/i.test(e.name)) s = OPPOSITE[RIGHT_OF[front]];
+    if (s) used.add(s);
+    return s;
+  });
+  // the rest by width: the closer of the building's width (top and bottom) or depth (left and right), first free side
+  return out.map((s, i) => {
+    if (s) return s;
+    const w = elevations[i].width_m;
+    const pair: Side[] = w > 0 && Math.abs(w - D) < Math.abs(w - W) ? ["left", "right"] : ["bottom", "top"];
+    const free = pair.find((p) => !used.has(p)) ?? null;
+    if (free) used.add(free);
+    return free;
+  });
+}
+
+/** The facade from the elevations, side by side: where an elevation shows a side, its openings (with their sills and
+ *  heads) replace the ones read off the plans on that side; other sides keep the plans' openings. */
+export function composeFacade(floors: Block[][], planOpenings: FacadeOpening[], elevations: ElevationRead[], heights: number[]) {
+  const all = floors.flat();
+  if (!all.length || !elevations.length) return { openings: planOpenings, fromElevations: [] as Side[] };
+  const sides = elevationSides(floors, elevations);
+  const X0 = Math.min(...all.map((b) => b.r[0])), X1 = Math.max(...all.map((b) => b.r[1]));
+  const Y0 = Math.min(...all.map((b) => b.r[2])), Y1 = Math.max(...all.map((b) => b.r[3]));
+  const out: FacadeOpening[] = [];
+  const covered = new Set<Side>();
+  elevations.forEach((e, k) => {
+    const side = sides[k];
+    if (!side || !e.openings?.length) return;
+    covered.add(side);
+    const extent = horizontal(side) ? X1 - X0 : Y1 - Y0;
+    const scale = e.width_m > 0 && e.width_m / extent > 0.75 && e.width_m / extent < 1.33 ? extent / e.width_m : 1;
+    // from the elevation's left end (as seen from outside) to plan coordinates along that side
+    const along = (x: number) => ({ bottom: X0 + x * scale, top: X1 - x * scale, left: Y0 + x * scale, right: Y1 - x * scale })[side];
+    const outer = side === "bottom" || side === "right" ? (a: number, b: number) => a > b : (a: number, b: number) => a < b;
+    for (const o of e.openings) {
+      const f = Math.max(0, Math.min(floors.length - 1, Math.round(o.storey)));
+      const p = [along(o.x0), along(o.x1)].sort((a, b) => a - b);
+      if (p[1] - p[0] < 0.3) continue;
+      // the outermost wall of that storey facing this way that the opening falls on
+      let best: { b: Block; c: number; run: [number, number] } | null = null;
+      for (const b of floors[f]) for (const run of outside(b, floors[f], side)) {
+        if (Math.min(p[1], run[1]) - Math.max(p[0], run[0]) < 0.2) continue;
+        const c = lineOf(b, side);
+        if (!best || outer(c, best.c)) best = { b, c, run };
+      }
+      // the garage door is drawn with the garage block
+      if (!best || best.b[side] === "garage") continue;
+      const h = heights[f] ?? 3.2;
+      const at: [number, number] = [r2(Math.max(p[0], best.run[0] + 0.05)), r2(Math.min(p[1], best.run[1] - 0.05))];
+      if (at[1] - at[0] < 0.3) continue;
+      const sill = Math.max(0, Math.min(o.sill || 0, h - 0.5)), head = Math.max(sill + 0.4, Math.min(o.head || h - 0.4, h - 0.05));
+      const t = o.kind === "door" ? "door" : o.kind === "window" ? undefined : "glassdoor";
+      out.push({ c: best.c, f, side, at, y: [r2(sill), r2(head)], ...(t ? { t } : {}) });
+    }
+  });
+  return { openings: [...planOpenings.filter((o) => !covered.has(o.side)), ...out], fromElevations: [...covered] };
+}
+
+/** Clear height of each storey from the finished levels: up to the next storey's floor, less the slab. Levels past
+ *  the top storey (parapets, the roof's top) only give the top storey its height. */
+export function storeyLevels(bases: number[], heights: number[], n: number, slab = 0.3) {
+  const b = [...bases].filter(Number.isFinite).sort((x, y) => x - y);
+  const keep = b.slice(0, Math.max(1, n));
+  const hs = keep.map((x, i) => {
+    const next = b[i + 1];
+    if (next !== undefined && next - x > 1.8) return r2(next - x - slab);
+    const read = heights[i];
+    return read > 1.8 && read < 6 ? r2(read) : 3.2;
+  });
+  return { bases: keep.map(r2), heights: hs, slab };
+}
+
+/** Once the plot is known, the garage door goes on the garage's side that faces a road. */
+export function garageToRoad(floors: Block[][], plot: number[][], edges: { kind?: string }[]): Block[][] {
+  if (!garageSideOf(floors) || plot.length < 3) return floors;
+  const segDist = (px: number, py: number, a: number[], c: number[]) => {
+    const dx = c[0] - a[0], dy = c[1] - a[1], L = dx * dx + dy * dy;
+    const t = L ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / L)) : 0;
+    return Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy);
+  };
+  const toRoad = ([px, py]: [number, number]) => Math.min(Infinity, ...plot.flatMap((a, k) => (edges[k]?.kind === "road" ? [segDist(px, py, a, plot[(k + 1) % plot.length])] : [])));
+  const mid = (b: Block, s: Side): [number, number] => (s === "top" ? [(b.r[0] + b.r[1]) / 2, b.r[2]] : s === "bottom" ? [(b.r[0] + b.r[1]) / 2, b.r[3]] : s === "left" ? [b.r[0], (b.r[2] + b.r[3]) / 2] : [b.r[1], (b.r[2] + b.r[3]) / 2]);
+  const out = floors.map((f) => f.map((b) => ({ ...b })));
+  for (const b of out[0]) {
+    const now = SIDES.find((s) => b[s] === "garage");
+    if (!now) continue;
+    const options = SIDES.filter((s) => outside(b, out[0], s).reduce((n, [x, y]) => n + y - x, 0) > 2.4).sort((p, q) => toRoad(mid(b, p)) - toRoad(mid(b, q)));
+    const best = options[0];
+    if (best && best !== now && toRoad(mid(b, best)) < toRoad(mid(b, now)) - 2) { delete b[now]; b[best] = "garage"; }
+  }
+  return out;
 }

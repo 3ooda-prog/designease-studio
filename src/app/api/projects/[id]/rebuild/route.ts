@@ -22,7 +22,8 @@ export async function POST(_req: Request, ctx: RouteContext<"/api/projects/[id]/
   const site = { ...((p.site ?? {}) as Record<string, unknown>) };
   const byHand = site.planFrom === "hand";
   // start the traced parts again; zoning, hand-set openings, landscaping and the location stay
-  delete site.survey; delete site.planPlot;
+  delete site.survey; delete site.planPlot; delete site.elevations;
+  if (site.facadeFrom !== "hand") delete site.facadePlan;
   if (!byHand) delete site.planFrom;
   const { error, count } = await supabase.from("projects").update({ site }, { count: "exact" }).eq("id", id);
   if (error || !count) return Response.json({ error: error?.message ?? "You can't change this project." }, { status: 403 });
