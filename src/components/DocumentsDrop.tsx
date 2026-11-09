@@ -119,6 +119,18 @@ export default function DocumentsDrop({ projectId, phase, unread = [], readable 
     router.refresh();
   }
 
+  // the plot, storeys and levels drawn again from every document already read, in the order that makes sense
+  const [rebuilding, setRebuilding] = useState("");
+  async function rebuild() {
+    if (!window.confirm("Rebuild the plot, storeys and levels from the documents already read? Traced rooms and the plot outline are redrawn; rooms you checked on the room list, zoning, windows set by hand and landscaping are kept. Nothing is read again.")) return;
+    setRebuilding("Rebuilding the model from the documents…");
+    const r = await fetch(`/api/projects/${projectId}/rebuild`, { method: "POST" });
+    const j = await r.json().catch(() => ({ error: `Server error ${r.status}` }));
+    if (!r.ok || !j.ok) { setRebuilding(j.error ?? "The rebuild didn't finish."); return; }
+    setRebuilding(`Rebuilt from ${j.used.length} document${j.used.length === 1 ? "" : "s"}${j.planFrom ? `; rooms from ${j.planFrom}` : ""}. ${j.kept ?? ""} Reloading the 3D…`);
+    window.location.reload();
+  }
+
   async function readPending() {
     const start = items.length;
     setItems((it) => [...it, ...unread.map((_, i) => ({ name: `Document ${i + 1} of ${unread.length}`, state: "reading" as const, note: "Waiting…" }))]);
@@ -149,6 +161,13 @@ export default function DocumentsDrop({ projectId, phase, unread = [], readable 
             {readable.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
           </select>
           <button type="button" className="btn sm ghostb" disabled={!again} onClick={readAgain}>Read again</button>
+        </div>
+      )}
+      {readable.length > 0 && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 8, fontSize: 13.5 }}>
+          <span style={{ color: "var(--ink-2)" }}>The 3D out of step with the documents?</span>
+          <button type="button" className="btn sm ghostb" disabled={!!rebuilding && !/didn't|error|first|No documents/i.test(rebuilding)} onClick={rebuild}>Rebuild the model from the documents</button>
+          {rebuilding && <small style={{ color: "var(--ink-2)" }} role="status">{rebuilding}</small>}
         </div>
       )}
       {picker && <PagePicker key={picker.name} name={picker.name} plan={picker.plan} onDone={(t, turns) => { setPicker(null); answer.current?.(t ? { tags: t, turns: turns ?? {} } : null); answer.current = null; }} />}

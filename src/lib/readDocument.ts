@@ -3,6 +3,7 @@ import { PDFDocument } from "pdf-lib";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { choosePages } from "@/lib/pagePick";
 import { massing, ROOM_TYPES } from "@/lib/rooms";
+import { alignStoreys, fitPlot } from "@/lib/fitPlot";
 import { onWall, newId, type InteriorSetup, type Opening, type OpeningKind } from "@/lib/openings";
 import { applyFinishes, earlierNote, finishesContext, marketShortlist, mergeFinishes, FINISH_DOCS, FINISHES_SYSTEM, FINISHES_SCHEMA, type ApplyResult, type Finish } from "@/lib/finishes";
 
@@ -20,6 +21,7 @@ export const SYSTEM = `You read documents uploaded to a home or interior design 
 - facts: up to 8 label/value pairs worth showing on the project (zone, plot area, built-up area, permit number, dates, owner).
 - project: the project details the document states. plot_area_m2 is the registered plot area. land_class is the zoning code with its name when given, e.g. "RA, private residential A".
 - plot: only when the document prints the plot's boundary dimensions (a deed map or survey drawing). Give the corner points in metres in drawing order, starting at [0,0], x to the east and y to the south as drawn, from the printed side lengths; and for each side from the first point to the next, whether it faces a road, a neighbour or a shared wall, with its label (road number or parcel number). Empty lists when not printed.
+- plot_on_plan: only from a ground floor plan or site plan that draws the plot boundary around the building. Give the boundary's corner points in the SAME metres frame as the floors' rooms (from the same top-left outer corner of the building, x right, y down as drawn), in order round the plot, and for each side from one point to the next whether it faces a road, a neighbour or a shared wall. Read the boundary as drawn on that sheet, never from another sheet. Empty lists when the plan doesn't draw the plot.
 - levels: finished floor levels in metres when elevations or sections print them (ground first), with storey heights.
 - floors: only from floor plan drawings that show rooms or labelled spaces (not 3D views, ceiling or power plans). One entry per storey drawn (ground floor, mezzanine, first floor...), with its name as drawn, its finished level in metres (0 for ground when not printed) and its floor-to-ceiling height when a section or note prints it (else 0). For each room or labelled space give a rectangle in metres: x0 to x1 left to right, y0 to y1 top to bottom as drawn, measured from the top-left outer corner of the building or unit, with the same origin on every storey so they stack. Take sizes from printed dimensions first, then the scale bar or stated scale, then door widths (about 0.9 m) and furniture to judge scale. Rooms should meet at shared walls without overlapping; an L-shaped room is two rectangles with the same name. An open void or double-height space seen from an upper storey is type void. Empty list when no floor plan is shown.
   Room checklist, for every floor plan: first read any room schedule, legend or numbered key printed on the sheet (for example a "No. / Space / Function" table) and the labels on the plan. Then list the enclosed rooms first (toilets and WCs, stores, kitchens and pantries, plant or electrical rooms, offices, bedrooms, any room walled all round with a door), checking every one in the schedule and every small walled room with fixtures (WC pan, basin, shower) appears; then the open zones of open-plan areas (seating, display, reception, circulation). Mark enclosed true for a room walled all round, false for a zone in an open space. Small rooms are easy to miss among furniture symbols: look again before answering. Site plans often show outdoor spaces too: give them their own type with enclosed false (pool for a swimming or plunge pool, terrace for decks, patios, BBQ and outdoor dining, garden for lawns and planting, parking for open car parking and driveways; garage only for a walled or roofed garage; an open path is terrace).
@@ -34,6 +36,7 @@ export const SCHEMA = obj({
   facts: { type: "array", items: obj({ label: str, value: str }) },
   project: obj({ parcel: str, block: str, area_name: str, road: str, plot_area_m2: num, land_class: str, owner: str, building_type: str, floors: num, built_up_area_m2: num, permit_number: str }),
   plot: obj({ points: { type: "array", items: { type: "array", items: num } }, sides: { type: "array", items: obj({ kind: { type: "string", enum: ["road", "neighbour", "shared"] }, label: str }) } }),
+  plot_on_plan: obj({ points: { type: "array", items: { type: "array", items: num } }, sides: { type: "array", items: obj({ kind: { type: "string", enum: ["road", "neighbour", "shared"] } }) } }),
   levels: obj({ bases: { type: "array", items: num }, heights: { type: "array", items: num } }),
   surroundings: { type: "array", items: obj({ name: str, kind: { type: "string", enum: ["unit", "parking", "road", "passage", "corridor", "open", "other"] }, side: { type: "string", enum: ["top", "bottom", "left", "right"] } }) },
   floors: { type: "array", items: obj({ name: str, level_m: num, height_m: num, rooms: { type: "array", items: obj({ name: str, type: { type: "string", enum: ROOM_TYPES }, enclosed: { type: "boolean" }, x0: num, x1: num, y0: num, y1: num }) },
@@ -44,6 +47,7 @@ type Read = {
   doc_type: string; title: string; summary: string; facts: { label: string; value: string }[];
   project: { parcel: string; block: string; area_name: string; road: string; plot_area_m2: number; land_class: string; owner: string; building_type: string; floors: number; built_up_area_m2: number; permit_number: string };
   plot: { points: number[][]; sides: { kind: "road" | "neighbour" | "shared"; label: string }[] };
+  plot_on_plan?: { points: number[][]; sides: { kind: "road" | "neighbour" | "shared" }[] };
   levels: { bases: number[]; heights: number[] };
   floors: FloorRead[];
   surroundings?: { name: string; kind: string; side: "top" | "bottom" | "left" | "right" }[];
@@ -96,10 +100,10 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 // (G ground, M mezzanine, F first...).
 export function buildPlan(floors: FloorRead[]) {
   const keys: string[] = [];
-  const usable = floors
+  const usable = alignStoreys(floors
     .map((f) => ({ ...f, rooms: f.rooms.filter((r) => r.type !== "void" && [r.x0, r.x1, r.y0, r.y1].every(Number.isFinite) && Math.abs(r.x1 - r.x0) > 0.3 && Math.abs(r.y1 - r.y0) > 0.3) }))
     .filter((f) => f.rooms.length)
-    .sort((a, b) => a.level_m - b.level_m);
+    .sort((a, b) => a.level_m - b.level_m)).floors;
   if (!usable.length) return null;
   const used = new Set<string>();
   const keyOf = (name: string, i: number) => {
@@ -264,65 +268,9 @@ File name: ${name}. List the room finishes on these pages.`)).finishes ?? [];
     read_at: last ? new Date().toISOString() : null, read_error: note || null,
   }).eq("id", doc.id);
 
-  // the project: fill only what is still empty
-  const { data: project } = await supabase.from("projects").select("id, parcel, block, area, place, land_class, plot_area, site, plan, model_mode").eq("id", doc.project_id).single();
+  // the project: fill only what is still empty, and redraw the plot, storeys and levels the documents settle
+  const { project, patch } = await applyRead(supabase, doc.project_id, doc.id, read, floorsRead, type, read.title || prior?.title || name);
   if (!project) return { ok: true, title: read.title, type, filled: [] as string[], part, parts, done: last };
-  const patch: Record<string, unknown> = {};
-  const r = read.project;
-  if (r.parcel && empty(project.parcel)) patch.parcel = r.parcel;
-  if (r.block && empty(project.block)) patch.block = r.block;
-  if (r.area_name && empty(project.area)) patch.area = r.area_name;
-  if ((r.area_name || r.block) && empty(project.place)) patch.place = [r.area_name, r.block && `block ${r.block}`, r.road && `road ${r.road}`].filter(Boolean).join(", ");
-  // the zoning class from an official document (title deed, survey, permit) replaces whatever was typed in before
-  const official = ["deed", "zoning", "survey", "benayat", "permit"].includes(type ?? "");
-  if (r.land_class && (official || empty(project.land_class))) patch.land_class = r.land_class;
-  if (r.plot_area_m2 > 0 && empty(project.plot_area)) patch.plot_area = r.plot_area_m2;
-
-  type Site = { plot?: number[][]; edges?: unknown[]; floors?: unknown[]; levels?: { bases: number[]; heights: number[]; slab: number }; planFrom?: string; [k: string]: unknown };
-  const before = (project.site ?? {}) as Site;
-  let site = before;
-  const pts = read.plot.points.filter((p) => p.length === 2 && p.every(Number.isFinite));
-  const layers: { layer: string; status: string; source: string; note: string | null }[] = [];
-  const src = read.title || prior?.title || name;
-  if (pts.length >= 3 && !(site.plot && site.plot.length >= 3)) {
-    const edges = pts.map((_, i) => ({ kind: read.plot.sides[i]?.kind ?? "neighbour", label: read.plot.sides[i]?.label || undefined }));
-    site = { ...site, plot: pts, edges, boundaryH: 2.1, levels: site.levels ?? { bases: [0.45], heights: [3.2], slab: 0.3 }, floors: site.floors ?? [], openings: [], balconies: [], landscape: {} };
-    patch.site = site;
-    if (project.model_mode !== "Full model") patch.model_mode = "Land only";
-    layers.push({ layer: "plot", status: "traced", source: src, note: "Traced from the document's printed dimensions. Check it before the client sees it." });
-  }
-
-  // rooms from the floor plans: the finishes plan and the 3D model, unless a person or another drawing set made one
-  const hasPlan = Object.keys((project.plan ?? {}) as object).length > 0;
-  // a zoning layout from the discovery meeting is only a starting point: the designer's first drawn plan replaces it
-  const built = (!hasPlan || site.planFrom === doc.id || site.planFrom === "zoning") ? buildPlan(floorsRead) : null;
-  if (built) {
-    const [x0, x1, y0, y1] = built.box;
-    const estimated = !(site.plot && site.plot.length >= 3);
-    const plot = estimated ? [[x0 - 1, y0 - 1], [x1 + 1, y0 - 1], [x1 + 1, y1 + 1], [x0 - 1, y1 + 1]].map((p) => p.map(r2)) : site.plot!;
-    site = {
-      openings: [], balconies: [], boundaryH: 0.6, ...site,
-      plot, edges: estimated ? plot.map(() => ({ kind: "shared" })) : site.edges,
-      floors: built.floors, landscape: { ...((site.landscape ?? {}) as object), pool: undefined, paving: undefined, ...built.landscape },
-      levels: read.levels.bases.length >= built.floors.length ? { bases: read.levels.bases, heights: read.levels.heights.length ? read.levels.heights : built.levels.heights, slab: 0.3 } : built.levels,
-      planFrom: doc.id,
-    };
-    const prevInterior = (before as { interior?: InteriorSetup }).interior;
-    if (built.openings.length && prevInterior?.source !== "hand") site = { ...site, interior: { openings: built.openings, source: "traced" } };
-    if (read.surroundings?.length) site = { ...site, surroundings: read.surroundings.slice(0, 16) };
-    patch.site = site;
-    patch.plan = built.plan;
-    patch.model_mode = "Full model";
-    if (estimated) layers.push({ layer: "plot", status: "estimated", source: src, note: "Outline taken from the rooms on the floor plans; no survey yet." });
-    layers.push({ layer: "rooms", status: "traced", source: src, note: "Rooms traced by Claude from the floor plans. Check sizes against the drawings." });
-    layers.push({ layer: "floors", status: "traced", source: src, note: `${built.floors.length} storey${built.floors.length > 1 ? "s" : ""} from the floor plans.` });
-  } else if (read.levels.bases.length && site.floors?.length) {
-    patch.site = { ...site, levels: { bases: read.levels.bases, heights: read.levels.heights.length ? read.levels.heights : site.levels?.heights ?? [], slab: 0.3 } };
-    layers.push({ layer: "levels", status: "traced", source: src, note: null });
-  }
-  if (r.land_class) layers.push({ layer: "zone", status: official ? "confirmed" : "traced", source: src, note: r.land_class });
-  if (Object.keys(patch).length) await supabase.from("projects").update(patch).eq("id", project.id);
-  for (const l of layers) await supabase.from("project_layers").upsert({ project_id: project.id, ...l, updated_at: new Date().toISOString() }, { onConflict: "project_id,layer" });
 
   // finishes in a design pack go straight onto the finishes plan (a person's later choice is kept)
   let finishes: ApplyResult | null = null;
@@ -333,4 +281,112 @@ File name: ${name}. List the room finishes on these pages.`)).finishes ?? [];
   if (finishes?.applied.length) filled.push(`${finishes.applied.length} finish${finishes.applied.length > 1 ? "es" : ""} on the finishes plan`);
 
   return { ok: true, title: first ? read.title : prior?.title || read.title, type, filled, part, parts, done: last, finishes };
+}
+
+type Site = { plot?: number[][]; edges?: unknown[]; floors?: unknown[]; levels?: { bases: number[]; heights: number[]; slab: number }; planFrom?: string;
+  survey?: { points: number[][]; sides: { kind: string; label?: string }[]; from: string }; planPlot?: { points: number[][]; sides: { kind: string }[]; from: string }; [k: string]: unknown };
+type PlanRooms = Record<string, { level?: string; rooms: { r: number[]; type: string }[] }>;
+
+/** Where the plot outline comes from, best first: the boundary drawn on the ground floor plan (already in the plan's
+ *  frame); a surveyed outline (cadastral plan, title deed) fitted around the ground floor; the survey as printed when
+ *  there are no floor plans yet; else a rectangle around the rooms, marked estimated. */
+export function placePlot(site: Site, plan: PlanRooms): { plot: number[][]; edges: unknown[]; status: string; note: string } | null {
+  const storeys = Object.values(plan ?? {}).sort((a, b) => parseFloat(a.level ?? "0") - parseFloat(b.level ?? "0"));
+  const ground = (storeys[0]?.rooms ?? []).filter((x) => x.r?.length === 4 && x.type !== "pool" && x.type !== "garden" && x.type !== "terrace" && x.type !== "parking");
+  const survey = site.survey?.points?.length && site.survey.points.length >= 3 ? site.survey : null;
+  const drawn = site.planPlot?.points?.length && site.planPlot.points.length >= 3 && site.planPlot.from === site.planFrom ? site.planPlot : null;
+  const surveySides = (n: number) => (survey && survey.sides.length === n ? survey.sides : null);
+  if (drawn) {
+    const labels = surveySides(drawn.points.length);
+    return { plot: drawn.points.map((p) => p.map(r2)), edges: drawn.points.map((_, i) => ({ kind: drawn.sides[i]?.kind ?? labels?.[i]?.kind ?? "neighbour" })), status: "traced", note: "Plot boundary traced from the ground floor plan, in the same frame as the rooms. Check it before the client sees it." };
+  }
+  if (survey && ground.length) {
+    const fit = fitPlot(survey.points, ground.map((x) => ({ r: x.r as [number, number, number, number], type: x.type })), survey.sides);
+    if (fit) return {
+      plot: fit.points, edges: survey.points.map((_, i) => ({ kind: survey.sides[i]?.kind ?? "neighbour", label: survey.sides[i]?.label || undefined })), status: fit.ambiguous ? "estimated" : "traced",
+      note: fit.ambiguous
+        ? "Surveyed outline placed around the ground floor, but it fits about as well mirrored, so which way round it goes is a guess. Read the ground floor drawing again (it usually draws the plot line) to settle it, and check before the client sees it."
+        : `Surveyed outline fitted around the ground floor${fit.mirrored ? " (the survey was read the other way up, so it was mirrored)" : ""}, with the garage and entrance on a road. Check which side faces the road before the client sees it.`,
+    };
+  }
+  if (survey && !ground.length) return { plot: survey.points.map((p) => p.map(r2)), edges: survey.points.map((_, i) => ({ kind: survey.sides[i]?.kind ?? "neighbour", label: survey.sides[i]?.label || undefined })), status: "traced", note: "Traced from the document's printed dimensions. Check it before the client sees it." };
+  if (ground.length) {
+    const all = storeys.flatMap((s) => s.rooms.map((x) => x.r));
+    const x0 = Math.min(...all.map((q) => q[0])), x1 = Math.max(...all.map((q) => q[1])), y0 = Math.min(...all.map((q) => q[2])), y1 = Math.max(...all.map((q) => q[3]));
+    const plot = [[x0 - 1, y0 - 1], [x1 + 1, y0 - 1], [x1 + 1, y1 + 1], [x0 - 1, y1 + 1]].map((p) => p.map(r2));
+    return { plot, edges: plot.map(() => ({ kind: "shared" })), status: "estimated", note: "Outline taken from the rooms on the floor plans; no survey yet." };
+  }
+  return null;
+}
+
+/** Applies one document's reading to its project: empty fields filled, the survey and the floor plans kept on the
+ *  site, the plot redrawn from the best source so far, storeys and levels updated. `rebuild` lets a document that
+ *  isn't the plan's current source set the rooms (used when the model is rebuilt from every document). */
+export async function applyRead(supabase: SupabaseClient, projectId: string, docId: string, read: Read, floorsRead: FloorRead[], type: string | null, src: string, opts: { rebuild?: boolean } = {}) {
+  const { data: project } = await supabase.from("projects").select("id, parcel, block, area, place, land_class, plot_area, site, plan, model_mode").eq("id", projectId).single();
+  const patch: Record<string, unknown> = {};
+  if (!project) return { project: null, patch };
+  const r = read.project;
+  if (r.parcel && empty(project.parcel)) patch.parcel = r.parcel;
+  if (r.block && empty(project.block)) patch.block = r.block;
+  if (r.area_name && empty(project.area)) patch.area = r.area_name;
+  if ((r.area_name || r.block) && empty(project.place)) patch.place = [r.area_name, r.block && `block ${r.block}`, r.road && `road ${r.road}`].filter(Boolean).join(", ");
+  // the zoning class from an official document (title deed, survey, permit) replaces whatever was typed in before
+  const official = ["deed", "zoning", "survey", "benayat", "permit"].includes(type ?? "");
+  if (r.land_class && (official || empty(project.land_class))) patch.land_class = r.land_class;
+  if (r.plot_area_m2 > 0 && empty(project.plot_area)) patch.plot_area = r.plot_area_m2;
+
+  const before = (project.site ?? {}) as Site;
+  let site: Site = before, plan = (project.plan ?? {}) as PlanRooms, changed = false;
+  const layers: { layer: string; status: string; source: string; note: string | null }[] = [];
+
+  // a surveyed outline is kept as printed; where it goes is decided below, with the rooms
+  const pts = (read.plot?.points ?? []).filter((p) => p.length === 2 && p.every(Number.isFinite));
+  if (pts.length >= 3) { site = { ...site, survey: { points: pts, sides: read.plot.sides ?? [], from: docId } }; changed = true; }
+
+  // rooms from the floor plans: the finishes plan and the 3D model, unless a person or another drawing set made one
+  const hasPlan = Object.keys(plan).length > 0;
+  // a zoning layout from the discovery meeting is only a starting point: the designer's first drawn plan replaces it
+  const built = (opts.rebuild || !hasPlan || site.planFrom === docId || site.planFrom === "zoning") ? buildPlan(floorsRead) : null;
+  if (built) {
+    const drawn = (read.plot_on_plan?.points ?? []).filter((p) => p.length === 2 && p.every(Number.isFinite));
+    site = {
+      openings: [], balconies: [], boundaryH: 0.6, ...site,
+      floors: built.floors, landscape: { ...((site.landscape ?? {}) as object), pool: undefined, paving: undefined, ...built.landscape },
+      levels: read.levels.bases.length >= built.floors.length ? { bases: read.levels.bases, heights: read.levels.heights.length ? read.levels.heights : built.levels.heights, slab: 0.3 } : built.levels,
+      planFrom: docId,
+      planPlot: drawn.length >= 3 ? { points: drawn, sides: read.plot_on_plan?.sides ?? [], from: docId } : undefined,
+    };
+    const prevInterior = (before as { interior?: InteriorSetup }).interior;
+    if (built.openings.length && prevInterior?.source !== "hand") site = { ...site, interior: { openings: built.openings, source: "traced" } };
+    if (read.surroundings?.length) site = { ...site, surroundings: read.surroundings.slice(0, 16) };
+    plan = built.plan as PlanRooms;
+    patch.plan = built.plan;
+    patch.model_mode = "Full model";
+    changed = true;
+    layers.push({ layer: "rooms", status: "traced", source: src, note: "Rooms traced by Claude from the floor plans. Check sizes against the drawings." });
+    layers.push({ layer: "floors", status: "traced", source: src, note: `${built.floors.length} storey${built.floors.length > 1 ? "s" : ""} from the floor plans.` });
+  } else if (read.levels.bases.length && site.floors?.length) {
+    site = { ...site, levels: { bases: read.levels.bases, heights: read.levels.heights.length ? read.levels.heights : site.levels?.heights ?? [], slab: 0.3 } };
+    changed = true;
+    layers.push({ layer: "levels", status: "traced", source: src, note: null });
+  }
+
+  // the plot follows the best source so far, unless a person confirmed it
+  if (changed) {
+    const { data: plotLayer } = await supabase.from("project_layers").select("status").eq("project_id", projectId).eq("layer", "plot").maybeSingle();
+    const mayRedraw = opts.rebuild || !plotLayer || plotLayer.status === "estimated" || plotLayer.status === "traced";
+    const placed = mayRedraw ? placePlot(site, plan) : null;
+    if (placed) {
+      site = { boundaryH: 2.1, openings: [], balconies: [], landscape: {}, ...site, plot: placed.plot, edges: placed.edges, levels: site.levels ?? { bases: [0.45], heights: [3.2], slab: 0.3 }, floors: site.floors ?? [] };
+      if (placed.status !== "estimated" && (site.boundaryH as number) < 1) site = { ...site, boundaryH: 2.1 };
+      if (!site.floors?.length && project.model_mode !== "Full model") patch.model_mode = "Land only";
+      layers.push({ layer: "plot", status: placed.status, source: src, note: placed.note });
+    }
+    patch.site = site;
+  }
+  if (r.land_class) layers.push({ layer: "zone", status: official ? "confirmed" : "traced", source: src, note: r.land_class });
+  if (Object.keys(patch).length) await supabase.from("projects").update(patch).eq("id", project.id);
+  for (const l of layers) await supabase.from("project_layers").upsert({ project_id: project.id, ...l, updated_at: new Date().toISOString() }, { onConflict: "project_id,layer" });
+  return { project, patch };
 }
