@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { choosePages } from "@/lib/pagePick";
 import { massing, ROOM_TYPES } from "@/lib/rooms";
 import { alignStoreys, fitPlot } from "@/lib/fitPlot";
+import { snapStoreys, buildingFrom } from "@/lib/cleanPlan";
 import { onWall, newId, type InteriorSetup, type Opening, type OpeningKind } from "@/lib/openings";
 import { applyFinishes, earlierNote, finishesContext, marketShortlist, mergeFinishes, FINISH_DOCS, FINISHES_SYSTEM, FINISHES_SCHEMA, type ApplyResult, type Finish } from "@/lib/finishes";
 
@@ -25,7 +26,7 @@ export const SYSTEM = `You read documents uploaded to a home or interior design 
 - levels: finished floor levels in metres when elevations or sections print them (ground first), with storey heights.
 - floors: only from floor plan drawings that show rooms or labelled spaces (not 3D views, ceiling or power plans). One entry per storey drawn (ground floor, mezzanine, first floor...), with its name as drawn, its finished level in metres (0 for ground when not printed) and its floor-to-ceiling height when a section or note prints it (else 0). For each room or labelled space give a rectangle in metres: x0 to x1 left to right, y0 to y1 top to bottom as drawn, measured from the top-left outer corner of the building or unit, with the same origin on every storey so they stack. Take sizes from printed dimensions first, then the scale bar or stated scale, then door widths (about 0.9 m) and furniture to judge scale. Rooms should meet at shared walls without overlapping; an L-shaped room is two rectangles with the same name. An open void or double-height space seen from an upper storey is type void. Empty list when no floor plan is shown.
   Room checklist, for every floor plan: first read any room schedule, legend or numbered key printed on the sheet (for example a "No. / Space / Function" table) and the labels on the plan. Then list the enclosed rooms first (toilets and WCs, stores, kitchens and pantries, plant or electrical rooms, offices, bedrooms, any room walled all round with a door), checking every one in the schedule and every small walled room with fixtures (WC pan, basin, shower) appears; then the open zones of open-plan areas (seating, display, reception, circulation). Mark enclosed true for a room walled all round, false for a zone in an open space. Small rooms are easy to miss among furniture symbols: look again before answering. Site plans often show outdoor spaces too: give them their own type with enclosed false (pool for a swimming or plunge pool, terrace for decks, patios, BBQ and outdoor dining, garden for lawns and planting, parking for open car parking and driveways; garage only for a walled or roofed garage; an open path is terrace).
-  Openings: for each storey, also list the doors, windows and shopfront glazing in the outer walls of the building or unit, each as a segment in the same metres frame (x0,y0 to x1,y1 along the wall, its width the opening's width): a door where the plan shows a door leaf or swing in an outer wall, a window where it shows a window, shopfront for a run of full-height glazing onto the street or mall, opening for a gap with no door. Leave out doors between rooms inside the unit.
+  Openings: for each storey, also list EVERY door, window and run of glazing in the outer walls of the building or unit, each as a segment in the same metres frame (x0,y0 to x1,y1 along the wall, its width the opening's width): a door where the plan shows a door leaf or swing in an outer wall, a window where it shows a window (thin parallel lines or a break in the wall's hatching), shopfront for a run of full-height or sliding glazing (onto a garden, terrace or balcony as well as a street), opening for the garage door and any gap with no door. Go round each storey's whole outline wall by wall: most rooms on an outer wall have at least one window, so a storey with only one or two openings has usually been missed. Leave out doors between rooms inside the building.
 - surroundings: only for a unit in a larger building (a shop in a row or a mall, a flat on a floor): the neighbouring units, parking, roads, passages and corridors next to it, each with the side it is on. Empty otherwise.
 - Pages may carry a note from the designer saying what they are. Trust it: a page marked as a floor plan of a storey is that storey (use that storey name); a page marked ceiling or power plan is not a floor plan, so trace no rooms from it.`;
 
@@ -100,10 +101,11 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 // (G ground, M mezzanine, F first...).
 export function buildPlan(floors: FloorRead[]) {
   const keys: string[] = [];
-  const usable = alignStoreys(floors
+  // storeys lined up by their stair, then every wall snapped to shared lines so rooms meet and storeys stack exactly
+  const usable = snapStoreys(alignStoreys(floors
     .map((f) => ({ ...f, rooms: f.rooms.filter((r) => r.type !== "void" && [r.x0, r.x1, r.y0, r.y1].every(Number.isFinite) && Math.abs(r.x1 - r.x0) > 0.3 && Math.abs(r.y1 - r.y0) > 0.3) }))
     .filter((f) => f.rooms.length)
-    .sort((a, b) => a.level_m - b.level_m)).floors;
+    .sort((a, b) => a.level_m - b.level_m)).floors).filter((f) => f.rooms.length);
   if (!usable.length) return null;
   const used = new Set<string>();
   const keyOf = (name: string, i: number) => {
@@ -140,7 +142,9 @@ export function buildPlan(floors: FloorRead[]) {
   }));
   return {
     plan, openings,
-    ...massing(Object.values(plan)),
+    landscape: massing(Object.values(plan)).landscape,
+    // the outside of the building: clean blocks per storey, windows and doors on their outer walls, balconies
+    ...(() => { const b = buildingFrom(usable, heights); return { floors: b.floors, facade: b.openings, balconies: b.balconies }; })(),
     levels: { bases: bases.map(r2), heights: heights.map(r2), slab: 0.3 },
     box,
   };
@@ -283,7 +287,7 @@ File name: ${name}. List the room finishes on these pages.`)).finishes ?? [];
   return { ok: true, title: first ? read.title : prior?.title || read.title, type, filled, part, parts, done: last, finishes };
 }
 
-type Site = { plot?: number[][]; edges?: unknown[]; floors?: unknown[]; levels?: { bases: number[]; heights: number[]; slab: number }; planFrom?: string;
+type Site = { plot?: number[][]; edges?: unknown[]; floors?: unknown[]; levels?: { bases: number[]; heights: number[]; slab: number }; planFrom?: string; facadeFrom?: string;
   survey?: { points: number[][]; sides: { kind: string; label?: string }[]; from: string }; planPlot?: { points: number[][]; sides: { kind: string }[]; from: string }; [k: string]: unknown };
 type PlanRooms = Record<string, { level?: string; rooms: { r: number[]; type: string }[] }>;
 
@@ -352,6 +356,8 @@ export async function applyRead(supabase: SupabaseClient, projectId: string, doc
     const drawn = (read.plot_on_plan?.points ?? []).filter((p) => p.length === 2 && p.every(Number.isFinite));
     site = {
       openings: [], balconies: [], boundaryH: 0.6, ...site,
+      // windows, doors and balconies come with the drawings, unless a person set the facade by hand
+      ...(site.facadeFrom === "hand" ? {} : { openings: built.facade, balconies: built.balconies }),
       floors: built.floors, landscape: { ...((site.landscape ?? {}) as object), pool: undefined, paving: undefined, ...built.landscape },
       levels: read.levels.bases.length >= built.floors.length ? { bases: read.levels.bases, heights: read.levels.heights.length ? read.levels.heights : built.levels.heights, slab: 0.3 } : built.levels,
       planFrom: docId,
