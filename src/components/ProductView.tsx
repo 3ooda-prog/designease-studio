@@ -52,18 +52,10 @@ function useTinted(v: Variant | undefined, borrowed: Variant | null, src: string
   return { src: borrowed && tinted?.key === key ? tinted.url : src, approximate: !!borrowed, tiled, drawn: false };
 }
 
-// A tile close-up fills the square without cutting a tile: a near-square picture is cropped lightly, but a long one
-// (a 20x120 plank, or a laid sample of several long tiles) is shown whole, repeated along its short side as many
-// times as it takes to fill the frame. Repeating a laid sample tile by tile would split tiles at the photo's edges.
-function Picture({ src, alt, tile }: { src: string; alt: string; tile: boolean; tiled?: boolean }) {
-  const [ratio, setRatio] = useState<{ src: string; r: number } | null>(null);
-  const r = ratio?.src === src ? ratio.r : null;
-  const img = <img src={src} alt={alt} loading="lazy" onLoad={(e) => { const i = e.currentTarget; if (i.naturalWidth && i.naturalHeight) setRatio({ src, r: i.naturalWidth / i.naturalHeight }); }} />;
-  if (!tile || r == null || (r < 1.25 && r > 0.8)) return img;
-  const wide = r >= 1, n = Math.max(1, Math.round(wide ? r : 1 / r));
-  // between 1.25:1 and 1.5:1 one whole copy fits: shown entire on the frame's background
-  if (n === 1) return <img src={src} alt={alt} style={{ objectFit: "contain" }} />;
-  return <div className="stacked" role="img" aria-label={alt} style={{ backgroundImage: `url("${src}")`, backgroundSize: wide ? `100% ${100 / n}%` : `${100 / n}% 100%`, backgroundRepeat: wide ? "repeat-y" : "repeat-x" }} />;
+// A card leads with a zoom into the tile's surface: the picture always fills the square, cropped to its centre,
+// never letterboxed or stretched. A long plank shows a section of its face; the whole piece is in the product view.
+function Picture({ src, alt }: { src: string; alt: string; tile?: boolean; tiled?: boolean }) {
+  return <img src={src} alt={alt} loading="lazy" style={{ objectFit: "cover", objectPosition: "center" }} />;
 }
 
 function Swatch({ v, img }: { v: Variant; img?: string | null }) {
