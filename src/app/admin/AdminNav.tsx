@@ -11,6 +11,7 @@ const TABS = [
   ["/admin/suppliers", "Suppliers and manufacturers"],
   ["/admin/pricing", "Price matrix"],
   ["/admin/enquiries", "Enquiries"],
+  ["/admin/people", "People"],
 ] as const;
 
 export default function AdminNav() {

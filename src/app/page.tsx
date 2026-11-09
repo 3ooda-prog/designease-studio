@@ -6,6 +6,7 @@ import TopBar from "@/components/TopBar";
 import DashHero from "./DashHero";
 import NewProjectWizard from "./NewProjectWizard";
 import { loadStudio } from "@/lib/data";
+import StudioLink from "@/components/StudioLink";
 import { createClient } from "@/lib/supabase/server";
 import Landing from "./landing/Landing";
 
@@ -28,7 +29,7 @@ async function Home() {
 }
 
 async function StudioDashboard() {
-  const { user, profile, studio, phases, stages, projects, needs, docNeeds } = await loadStudio();
+  const { user, profile, studio, studioLinked, joinCode, phases, stages, projects, needs, docNeeds } = await loadStudio();
   const today = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Bahrain" }).format(new Date());
   const waiting = needs.filter((n) => n.waiting).length;
   // admins see open landing-page enquiries alongside the studio's own needs
@@ -53,6 +54,9 @@ async function StudioDashboard() {
 
       <section className="studio-body">
         <div className="wrap">
+          {!studioLinked && (profile?.role === "designer" || profile?.role === "admin") && (
+            <div className="sb-card slink-card"><StudioLink /></div>
+          )}
           <div className="sb-grid">
             <div className="sb-card">
               <h3>Needs you</h3>
@@ -69,6 +73,7 @@ async function StudioDashboard() {
             </div>
             <div className="sb-card wide">
               <div className="sb-h"><h3>All projects</h3><button type="button" className="linkb" data-new>Add a project</button></div>
+              {joinCode && <p className="slink-code">Studio invite code <b>{joinCode}</b>. Share it with a colleague so they can join {studio} from their dashboard.</p>}
               {projects.length ? (
                 <div className="tblwrap">
                   <table className="ptable">
@@ -87,7 +92,7 @@ async function StudioDashboard() {
                   </table>
                 </div>
               ) : (
-                <p className="dmeta">Your account isn&apos;t linked to a studio yet. An admin can add you to one.</p>
+                <p className="dmeta">{studioLinked ? "No projects yet. Add your first one." : "Link your studio above to start adding projects."}</p>
               )}
             </div>
           </div>

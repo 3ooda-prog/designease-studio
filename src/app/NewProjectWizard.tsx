@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { MAX_UPLOAD_MB } from "@/lib/uploads";
 import { readUploaded } from "@/components/DocumentsDrop";
+import StudioLink from "@/components/StudioLink";
 
 type Phase = { n: string; d: string };
 type Need = { p: number; id: string; t: string; why: string; req?: number; layer?: string };
@@ -95,11 +96,16 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
       }
       const slug = makeSlug(w.name);
       const place = [w.area, w.block && `block ${w.block}`].filter(Boolean).join(", ") || null;
-      const { data: p, error: pe } = await supabase.from("projects").insert({
+      // Saved without reading the row back: the read policy can't see a project inside the
+      // statement that creates it, so for designers (not admins) insert-and-return is refused.
+      // The slug is unique, so the new id is looked up right after.
+      const { error: pe } = await supabase.from("projects").insert({
         studio_id: studioId, slug, name: w.name, client_id, building_type: w.type, scope: w.scope, maps_url: w.maps.trim() || null, unit: w.unit.trim() || null, area: w.area || null, block: w.block || null, place,
         land_class: (!interior && ruleFor(w.zone) ? zoneLabel(ruleFor(w.zone)!) : null) ?? "From the Benayat file", plot_area: Number(w.plotArea) > 0 ? Number(w.plotArea) : null, phase: w.phase, stage_now: 0, model_mode: mode, model_published: false,
-      }).select("id").single();
+      });
       if (pe) throw pe;
+      const { data: p, error: ge } = await supabase.from("projects").select("id").eq("studio_id", studioId).eq("slug", slug).single();
+      if (ge) throw ge;
 
       // upload every file first, then record one document row per file and one per still-needed item
       const docRows: Record<string, unknown>[] = [];
@@ -170,6 +176,8 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
           <div className="wscrim" onClick={() => setOpen(false)}></div>
           <div className="wpanel" role="dialog" aria-modal="true" aria-labelledby="wizT">
             <header className="whead"><h2 id="wizT">New project</h2><button type="button" className="linkb" onClick={() => setOpen(false)}>Cancel</button></header>
+            {/* no studio yet: link one first, then the steps appear once the page refreshes with it */}
+            {!studioId ? <div className="wbody"><StudioLink /></div> : <>
             <ol className="wsteps">{WSTEPS.map((s, i) => <li key={s} className={i < w.step ? "done" : i === w.step ? "now" : ""}><span>{i + 1}</span>{s}</li>)}</ol>
             <div className="wbody">
               {w.step === 0 && <>
@@ -261,6 +269,7 @@ export default function NewProjectWizard({ phases, needs, studioId }: { phases: 
               <button type="button" className="btn ghostb" hidden={w.step === 0} onClick={() => { setErr(""); setW({ ...w, step: w.step - 1 }); }}>Back</button>
               <button type="button" className="btn" disabled={busy} onClick={next}>{busy ? (busyText || "Creating…") : w.step === 4 ? "Create project" : "Continue"}</button>
             </footer>
+            </>}
           </div>
         </div>
       )}

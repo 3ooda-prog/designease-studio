@@ -758,3 +758,12 @@ p{margin:0}
 .mb-next { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; padding: 18px 20px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); }
 .mb-next h3 { font-size: 20px; color: var(--ink); }
 .mb-next p { font-size: 14px; color: var(--ink-2); margin-top: 4px; max-width: 620px; }
+/* linking an account to a studio */
+.slink{display:flex;flex-direction:column;gap:12px;max-width:560px}
+.slink h3{margin:0}
+.slink .wlead{margin:0}
+.slink .seg{align-self:flex-start;flex-wrap:wrap}
+.slink-act{display:flex;justify-content:flex-start}
+.slink-card{margin-bottom:20px;border-color:var(--blueprint);box-shadow:0 0 0 3px var(--blueprint-soft)}
+.slink-code{font-size:13px;color:var(--ink-2);margin:-4px 0 12px}
+.slink-code b{font-family:ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em;color:var(--ink)}
