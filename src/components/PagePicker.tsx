@@ -9,14 +9,14 @@ import "./pagepicker.css";
 export const TAGS: [string, string][] = [
   ["", "Skip"], ["read", "Read"],
   ["plan:Ground floor", "Ground floor plan"], ["plan:Mezzanine", "Mezzanine plan"], ["plan:First floor", "First floor plan"],
-  ["plan:Second floor", "Second floor plan"], ["plan:Roof", "Roof plan"],
+  ["plan:Second floor", "Second floor plan"], ["plan:Third floor", "Third floor plan"], ["plan:Basement", "Basement plan"], ["plan:Roof", "Roof plan"],
   ["site", "Site plan or survey"], ["section", "Section"], ["elevation", "Elevation"], ["ceiling", "Ceiling or power plan"],
   ["finishes", "Finishes or concept board"], ["schedule", "Schedule or list"], ["legal", "Deed, permit or ID"],
 ];
 
 export default function PagePicker({ name, plan, onDone }: { name: string; plan: PdfPlan; onDone: (tags: PageTags | null, turns?: PageTurns) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [tags, setTags] = useState<PageTags>(() => Object.fromEntries(plan.parts.flat().map((p) => [p, "read"])));
+  const [tags, setTags] = useState<PageTags>(() => Object.fromEntries(plan.parts.flat().map((p) => [p, plan.sheets[p] ?? "read"])));
   const [thumbs, setThumbs] = useState<Record<number, string>>({});
   // pages printed sideways, upside down or mirrored are turned here so Claude reads them the right way up
   const [turns, setTurns] = useState<PageTurns>({});

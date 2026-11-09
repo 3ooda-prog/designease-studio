@@ -277,7 +277,7 @@ File name: ${name}. List the room finishes on these pages.`)).finishes ?? [];
   }).eq("id", doc.id);
 
   // the project: fill only what is still empty, and redraw the plot, storeys and levels the documents settle
-  const { project, patch } = await applyRead(supabase, doc.project_id, doc.id, read, floorsRead, type, read.title || prior?.title || name);
+  const { project, patch } = await applyRead(supabase, doc.project_id, doc.id, first ? read : { ...read, elevations: [...(prior?.elevations ?? []), ...(read.elevations ?? [])] }, floorsRead, type, read.title || prior?.title || name);
   if (!project) return { ok: true, title: read.title, type, filled: [] as string[], part, parts, done: last };
 
   // finishes in a design pack go straight onto the finishes plan (a person's later choice is kept)

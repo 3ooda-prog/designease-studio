@@ -3,7 +3,7 @@
 // each sheet as a full-resolution scan, so even one page sent as PDF can be over the AI gateway's request limit;
 // a 1600 px JPEG of the same page is a fraction of the size and still legible.
 import { openPdf } from "@/lib/pdfCatalogue";
-import { choosePages, PAGES_PER_PART } from "@/lib/pagePick";
+import { choosePages, drawingSheets, PAGES_PER_PART } from "@/lib/pagePick";
 
 const LONG_SIDE = 1600, QUALITY = 0.8, THUMB = 220;
 export type PagePic = { page: number; data: string; media: "image/jpeg"; tag?: string; text?: string };
@@ -36,6 +36,8 @@ export async function planPdf(file: File) {
     texts.push(tc.items.map((i) => ("str" in i ? i.str : "")).join(" "));
   }
   const parts = choosePages(texts, pdf.numPages, file.size <= 3 * 1048576);
+  // what each sheet of a drawing set is, so Claude is told it (the designer can still change it in the page picker)
+  const sheets: PageTags = drawingSheets(texts);
   async function render(i: number, longSide: number) {
     const page = await pdf.getPage(i + 1);
     const vp1 = page.getViewport({ scale: 1 });
@@ -47,7 +49,7 @@ export async function planPdf(file: File) {
     await page.render({ canvas, canvasContext: ctx, viewport: vp }).promise;
     return canvas;
   }
-  async function pictures(pages: number[], tags: PageTags = {}, turns: PageTurns = {}): Promise<PagePic[]> {
+  async function pictures(pages: number[], tags: PageTags = sheets, turns: PageTurns = {}): Promise<PagePic[]> {
     const out: PagePic[] = [];
     // the page's printed words go too, so product names and codes on a board are read exactly
     for (const i of pages) out.push({ page: i, data: toJpeg(turned(await render(i, LONG_SIDE), turns[i])), media: "image/jpeg", ...(tags[i] ? { tag: tags[i] } : {}), ...(texts[i]?.trim() ? { text: texts[i].replace(/\s+/g, " ").trim().slice(0, 2000) } : {}) });
@@ -55,7 +57,7 @@ export async function planPdf(file: File) {
   }
   // a small preview for choosing pages
   const thumb = async (i: number) => `data:image/jpeg;base64,${toJpeg(await render(i, THUMB), 0.7)}`;
-  return { total: pdf.numPages, parts, pictures, thumb };
+  return { total: pdf.numPages, parts, pictures, thumb, sheets };
 }
 export type PdfPlan = Awaited<ReturnType<typeof planPdf>>;
 
